@@ -4,12 +4,15 @@ description: >
   Automates this repo's dev -> main promotion flow (documented in docs/GIT_WORKFLOW.md): merge the
   current session branch into dev with --no-ff, push dev, and open a PR from dev into main. Also
   handles finishing up afterward - fast-forwarding local main and dev once the PR is merged, pushing
-  dev back to origin, and rebasing the session branch onto the refreshed dev. Use this whenever the
-  user wants to "promote", "ship", "merge to main", "open a PR to main", "put this in dev", or "finish
-  up" / "sync main and dev" / "rebase onto dev" after a PR they merged manually on GitHub. Covers both
-  a manual-review mode (default: stop after opening the PR so the user can review it themselves) and
-  an auto mode (merge the PR immediately and finish the sync in one go) - ask which one they want if
-  it isn't clear from their phrasing.
+  dev back to origin, and rebasing the session branch onto the refreshed dev. Optionally continues into
+  promoting origin's main to this repo's upstream fork parent (opening/merging a PR there too) and
+  tagging the release - only when the user explicitly asks for that, e.g. "push this upstream and tag
+  it" / "open the upstream PR" / "accept it and tag it". Use this whenever the user wants to "promote",
+  "ship", "merge to main", "open a PR to main", "put this in dev", "push upstream", "tag a release", or
+  "finish up" / "sync main and dev" / "rebase onto dev" after a PR they merged manually on GitHub.
+  Covers both a manual-review mode (default: stop after opening the PR so the user can review it
+  themselves) and an auto mode (merge the PR immediately and finish the sync in one go) - ask which one
+  they want if it isn't clear from their phrasing.
 ---
 
 # Promote to main
@@ -18,7 +21,7 @@ This encodes the "dev -> main" half of the git workflow in [docs/GIT_WORKFLOW.md
 Read that file if anything here seems to conflict with it - it's the source of truth, this skill is
 just automation on top of it.
 
-The workflow has two phases that may happen in the same conversation or two different ones (the user
+The workflow has three phases that may happen in the same conversation or different ones (the user
 might come back in a fresh session after reviewing the PR on GitHub). Figure out which phase applies
 from what the user asks for and the current repo state - don't assume.
 
@@ -26,6 +29,9 @@ from what the user asks for and the current repo state - don't assume.
   manual review, or by continuing straight into Sync if the user asked for "auto".
 - **Sync** - after the PR is merged (by you or by the user on GitHub), fast-forward local `main` and
   `dev` to match, push `dev`, and rebase the session branch onto the new `dev`.
+- **Upstream** (optional, only when explicitly requested) - after Sync, promote `main` on to this
+  repo's upstream fork parent and tag the release. Not triggered by "promote"/"ship" alone - only by
+  an explicit ask like "push upstream" or "tag it".
 
 If the user's request doesn't make the mode obvious, ask: manual review (default - safer, since
 merging into `main` is hard to reverse and affects a shared branch) or auto (merge immediately and
@@ -122,6 +128,53 @@ or branch is involved - work it out from the current repo state.
 7. Report the final state briefly - confirm `main`, `dev`, and the session branch all point where
    expected (a quick `git log --oneline --graph -5` on the session branch is a good sanity check).
 
+## Phase: Upstream (optional - only when explicitly requested)
+
+Only run this when the user explicitly asks to push upstream and/or tag - not as an automatic
+continuation of Sync. This repo (`origin`) is itself a fork; find its parent with
+`gh repo view --json owner,name,parent` rather than assuming a remote named `upstream` is configured
+(it usually isn't here - there's no local git remote for it, only `origin`).
+
+1. **Open a PR from origin's `main` to the parent's `main`:**
+   ```bash
+   gh pr create --repo <parent-owner>/<parent-repo> --base main --head <origin-owner>:main \
+     --title "<version>: <summary>" --body "<body>"
+   ```
+   Check `gh pr list --repo <parent-owner>/<parent-repo> --state all --limit 5 --json ...` first for
+   the title/body style of the last few releases and mirror it.
+
+2. **If asked to merge it too:** `gh pr merge <number> --repo <parent-owner>/<parent-repo> --merge`,
+   then confirm with `gh pr view <number> --repo <parent-owner>/<parent-repo> --json state,mergeCommit`.
+
+3. **Critical - do not skip:** the merge on the parent's side can produce a genuinely new merge commit,
+   with its own SHA, distinct from origin's `main` tip. This is normal git behavior for a "create a
+   merge commit" strategy, not a bug - and it means **you cannot assume the parent's new `main` and
+   origin's `main` are the same commit just because the content is identical.** (A past release
+   happening to land as an identical SHA on both sides was the exception, from a fast-forward-shaped
+   merge - not something to rely on happening again.) Concretely, after merging:
+   ```bash
+   git fetch https://github.com/<parent-owner>/<parent-repo>.git main
+   git merge-base --is-ancestor <origin-main-sha> FETCH_HEAD   # must succeed - confirms a clean fast-forward
+   ```
+   Then fast-forward origin's `main` (and `dev`) up to that same commit - same worktree-location logic
+   as Phase: Sync steps 3-5 - push both, and rebase the session branch onto the refreshed `dev` again.
+
+4. **Only after origin's `main` and the parent's `main` point at the identical commit**, tag the
+   release at that one commit on *both* repos:
+   ```bash
+   git tag <version> <shared-sha>
+   git push origin <version>
+   gh api repos/<parent-owner>/<parent-repo>/git/refs -f ref="refs/tags/<version>" -f sha="<shared-sha>"
+   ```
+   Check `git for-each-ref refs/tags/<prior-version>` first - this repo's convention is lightweight
+   tags (a bare commit ref, not an annotated tag object), so match that unless told otherwise.
+   **Never tag origin and the parent independently at "whatever each side's current tip happens to be"
+   - if you find yourself about to run two `git tag`/`gh api` calls with two different SHAs for what's
+   supposed to be the same release, stop: that means step 3 was skipped or didn't actually converge.**
+
+5. Verify by reading back all four refs before reporting done: origin `main`, parent `main`, origin
+   tag, parent tag. All four must match.
+
 ## Guardrails
 
 These aren't arbitrary caution - each one maps to a specific way this can go wrong in a
@@ -136,3 +189,7 @@ multi-worktree repo:
 - If any precondition fails (dirty working tree, `main` not found in any worktree, PR not actually
   merged, a fast-forward that isn't actually fast-forwardable), stop and explain what's wrong rather
   than working around it or guessing intent.
+- In Phase: Upstream, never assume a merge on the parent repo reused origin's existing commit SHA -
+  always fetch the parent's post-merge `main` back and confirm origin's pre-merge `main` is its
+  ancestor before doing anything else, including tagging. Tagging origin and the parent at two
+  different SHAs for "the same release" is exactly the failure this phase exists to prevent.
