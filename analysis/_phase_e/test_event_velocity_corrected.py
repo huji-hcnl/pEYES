@@ -14,8 +14,8 @@ from peyes._DataModels.Event import FixationEvent
 from peyes._utils.pixel_utils import pixels_to_visual_angle
 from analysis._phase_e.event_velocity_corrected import CorrectedFixationEvent, px_to_deg_constant
 
-_VIEWER_DISTANCE_CM = 56.5
-_PIXEL_SIZE_CM = 0.0294
+_VIEWER_DISTANCE_CM = 67.0  # real Lund2013 geometry - read from the dataset itself, not a hardcoded loader constant
+_PIXEL_SIZE_CM = 0.037824
 
 
 class TestPixelUnitUnchanged(unittest.TestCase):
