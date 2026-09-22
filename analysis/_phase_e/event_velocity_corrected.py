@@ -15,14 +15,16 @@ methods propagates transparently. `BaseEvent.make`/`make_multiple` are `@final @
 class dispatch (not reachable via inheritance), so `make_corrected`/`make_corrected_multiple` below are
 standalone copies of that dispatch rather than overrides.
 """
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import numpy as np
 
 from peyes._DataModels.Event import (
-    BaseEvent, FixationEvent, SaccadeEvent, PSOEvent, SmoothPursuitEvent, BlinkEvent,
+    BaseEvent, EventSequenceType, FixationEvent, SaccadeEvent, PSOEvent, SmoothPursuitEvent, BlinkEvent,
 )
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
+from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType, UnparsedEventLabelSequenceType
+from peyes._utils.event_utils import parse_label
 from peyes._utils.pixel_utils import calculate_accelerations, calculate_velocities, pixels_to_visual_angle
 from peyes._utils.vector_utils import get_chunk_indices
 
@@ -142,3 +144,21 @@ def make_corrected_multiple(
         if new_event is not None:
             events.append(new_event)
     return events
+
+
+def create_corrected_events(
+        labels: Union[UnparsedEventLabelType, UnparsedEventLabelSequenceType],
+        t: np.ndarray,
+        x: np.ndarray,
+        y: np.ndarray,
+        pupil: np.ndarray,
+        viewer_distance: float,
+        pixel_size: float,
+) -> Union[BaseEvent, EventSequenceType]:
+    """ Same dispatch as `peyes.create_events` (peyes/_base/create.py), but builds Corrected*Event instances -
+    lets a real-data comparison script call this in place of `peyes.create_events` with no other change. """
+    if isinstance(labels, UnparsedEventLabelType):
+        return make_corrected(parse_label(labels), t, x, y, pupil, viewer_distance, pixel_size)
+    return make_corrected_multiple(
+        np.array([parse_label(l) for l in labels]), t, x, y, pupil, viewer_distance, pixel_size
+    )

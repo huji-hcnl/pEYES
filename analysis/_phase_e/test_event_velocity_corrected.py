@@ -12,7 +12,8 @@ import numpy as np
 from peyes._DataModels.Detector import NHDetector
 from peyes._DataModels.Event import FixationEvent
 from peyes._utils.pixel_utils import pixels_to_visual_angle
-from analysis._phase_e.event_velocity_corrected import CorrectedFixationEvent, px_to_deg_constant
+import peyes
+from analysis._phase_e.event_velocity_corrected import CorrectedFixationEvent, create_corrected_events, px_to_deg_constant
 
 _VIEWER_DISTANCE_CM = 67.0  # real Lund2013 geometry - read from the dataset itself, not a hardcoded loader constant
 _PIXEL_SIZE_CM = 0.037824
@@ -120,6 +121,32 @@ class TestNothingElseChanged(unittest.TestCase):
                 "num_samples",
         ):
             self.assertEqual(getattr(buggy, attr), getattr(fixed, attr), f"`{attr}` must be unaffected by the fix")
+
+
+class TestCreateCorrectedEvents(unittest.TestCase):
+    """ create_corrected_events must mirror peyes.create_events' dispatch (same event boundaries/count/labels,
+    from raw float label codes like a dataset column would carry) and differ only in velocity/acceleration. """
+
+    def test_same_event_boundaries_as_production_only_velocity_differs(self):
+        t = np.arange(40) * 2.0
+        x = np.full(40, 500.0)
+        y = np.full(40, 500.0)
+        x[20:] += np.arange(20) * 50.0  # a clear high-speed segment in the back half
+        labels = np.array([1.0] * 20 + [2.0] * 20)  # float codes, as a dataset column would carry
+
+        buggy = peyes.create_events(
+            labels=labels, t=t, x=x, y=y, pupil=np.full(40, np.nan),
+            viewer_distance=_VIEWER_DISTANCE_CM, pixel_size=_PIXEL_SIZE_CM,
+        )
+        fixed = create_corrected_events(
+            labels=labels, t=t, x=x, y=y, pupil=np.full(40, np.nan),
+            viewer_distance=_VIEWER_DISTANCE_CM, pixel_size=_PIXEL_SIZE_CM,
+        )
+        self.assertEqual([e.label for e in buggy], [e.label for e in fixed])
+        self.assertEqual([e.num_samples for e in buggy], [e.num_samples for e in fixed])
+        for b, f in zip(buggy, fixed):
+            self.assertEqual(b.duration, f.duration)
+        self.assertNotEqual(buggy[1].peak_velocity, fixed[1].peak_velocity, "the fast segment must actually differ")
 
 
 if __name__ == "__main__":
