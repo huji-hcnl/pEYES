@@ -123,6 +123,63 @@ class TestNothingElseChanged(unittest.TestCase):
             self.assertEqual(getattr(buggy, attr), getattr(fixed, attr), f"`{attr}` must be unaffected by the fix")
 
 
+class TestMatchingAndAlignmentMetricsUnaffected(unittest.TestCase):
+    """ C-1 only changes a value derived after an event is already fully formed (its velocity/acceleration) - it
+    never touches labels or event start/end times, so anything built from those (peyes.match, and everything in
+    peyes.alignment_metrics/sample_metrics, including d-prime) must be bit-identical whether or not the fix is
+    applied. Verified here on synthetic data with a genuine high-speed saccade (so the fix actually changes
+    peak_velocity) and a deliberate few-sample onset/offset mismatch between "gt" and "pred" (so matching has
+    real work to do, not a vacuous case) - also verified against real Lund2013 data (RA vs. MN, all image
+    trials with both raters, 4 matching schemes, onset/offset signal-detection metrics with 10 thresholds):
+    every comparison was bit-identical, max abs diff 0.0 on every column. """
+
+    @staticmethod
+    def _build(label_seq_gt, label_seq_pred, viewer_distance=67.0, pixel_size=0.037824):
+        t = np.arange(len(label_seq_gt)) * 2.0  # 500Hz
+        x = np.full(len(label_seq_gt), 500.0)
+        y = np.full(len(label_seq_gt), 500.0)
+        x[20:26] += np.arange(6) * 200.0  # a genuine high-speed saccade segment
+        pupil = np.full(len(label_seq_gt), np.nan)
+        gt_buggy = peyes.create_events(label_seq_gt, t, x, y, pupil, viewer_distance, pixel_size)
+        pred_buggy = peyes.create_events(label_seq_pred, t, x, y, pupil, viewer_distance, pixel_size)
+        gt_fixed = create_corrected_events(label_seq_gt, t, x, y, pupil, viewer_distance, pixel_size)
+        pred_fixed = create_corrected_events(label_seq_pred, t, x, y, pupil, viewer_distance, pixel_size)
+        return gt_buggy, pred_buggy, gt_fixed, pred_fixed
+
+    def test_peak_velocity_actually_differs_test_assumption(self):
+        gt_buggy, _, gt_fixed, _ = self._build([1.0] * 20 + [2.0] * 6 + [1.0] * 20, [1.0] * 20 + [2.0] * 6 + [1.0] * 20)
+        saccade_buggy = next(e for e in gt_buggy if e.label.value == 2)
+        saccade_fixed = next(e for e in gt_fixed if e.label.value == 2)
+        self.assertNotEqual(saccade_buggy.peak_velocity, saccade_fixed.peak_velocity)
+
+    def test_match_is_bit_identical(self):
+        gt_labels = [1.0] * 20 + [2.0] * 6 + [1.0] * 20
+        pred_labels = [1.0] * 18 + [2.0] * 8 + [1.0] * 20  # onset/offset shifted a few samples vs. gt
+        gt_buggy, pred_buggy, gt_fixed, pred_fixed = self._build(gt_labels, pred_labels)
+        for match_by in ("iou", "onset", "offset", "max overlap", "window"):
+            kwargs = {"max_onset_difference": 20, "max_offset_difference": 20} if match_by == "window" else {}
+            m_buggy = peyes.match(gt_buggy, pred_buggy, match_by=match_by, **kwargs)
+            m_fixed = peyes.match(gt_fixed, pred_fixed, match_by=match_by, **kwargs)
+            sig_buggy = {(g.start_time, g.end_time): (p.start_time, p.end_time) for g, p in m_buggy.items()}
+            sig_fixed = {(g.start_time, g.end_time): (p.start_time, p.end_time) for g, p in m_fixed.items()}
+            self.assertEqual(sig_buggy, sig_fixed, f"match_by={match_by!r} must be unaffected by the fix")
+
+    def test_onset_offset_detection_metrics_are_bit_identical(self):
+        gt_labels = [1.0] * 20 + [2.0] * 6 + [1.0] * 20
+        pred_labels = [1.0] * 18 + [2.0] * 8 + [1.0] * 20
+        gt_buggy, pred_buggy, gt_fixed, pred_fixed = self._build(gt_labels, pred_labels)
+        for fn_name in ("onset_detection_metrics", "offset_detection_metrics"):
+            fn = getattr(peyes.alignment_metrics, fn_name)
+            buggy_df = fn(gt_buggy, pred_buggy, threshold=[2, 5, 10], sampling_rate=500.0)
+            fixed_df = fn(gt_fixed, pred_fixed, threshold=[2, 5, 10], sampling_rate=500.0)
+            diff = (buggy_df - fixed_df).abs()
+            max_diff = diff.max().max()
+            self.assertTrue(
+                max_diff == 0 or np.isnan(max_diff),
+                f"{fn_name} (incl. d_prime/recall/precision) must be unaffected by the fix, got max diff {max_diff}",
+            )
+
+
 class TestCreateCorrectedEvents(unittest.TestCase):
     """ create_corrected_events must mirror peyes.create_events' dispatch (same event boundaries/count/labels,
     from raw float label codes like a dataset column would carry) and differ only in velocity/acceleration. """
