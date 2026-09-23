@@ -37,6 +37,9 @@ def det_name(key: str) -> str:
     return DETECTOR_NAMES.get(rc.canon(key), key)
 
 
+DATASET_LABEL = {"lund2013": "Lund2013", "hfc": "HFC"}
+
+
 def load_bundles() -> Dict[str, dict]:
     bundles = {}
     for ds in ("lund2013", "hfc"):
@@ -101,7 +104,9 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
         return f'<td class="n"><span class="{cls}">{fnum(res["stat"], digits)}</span><small>p {fp(res["p"])}</small></td>'
 
     printed = row["published"]
-    printed_td = f'<td class="n">{fnum(printed, 1)}</td>' if printed is not None else '<td class="n">-</td>'
+    swapped = row["item"].startswith("Fig. 2") and row["measure_key"] in ("mcc", "complement_nld")
+    printed_td = (f'<td class="n">{fnum(printed, 1)}{"<small>columns swapped in Table 5</small>" if swapped else ""}</td>'
+                  if printed is not None else '<td class="n">-</td>')
     delta = (new["stat"] - pub["stat"]) if (pub and new) else None
     effect_td = "<td class=\"n\">n/a</td>"
     cat_td = "<td class=\"c\">n/a</td>"
@@ -121,7 +126,7 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
             leader_td = '<td class="c">-</td>'
     item_td = ""
     if with_item:
-        item_td = f'<td>{esc(row["dataset"])}<small>{esc(row["item"])}</small></td>'
+        item_td = f'<td>{DATASET_LABEL[row["dataset"]]}<small>{esc(row["item"])}</small></td>'
     return (f'<tr>{item_td}<td>{esc(row["measure"])}<small>{sub}</small></td>'
             f'<td class="c"><span class="gt">{esc(row["gt"])}</span></td>{printed_td}'
             f'{stat_td(pub, "pub")}{stat_td(head, "head")}{stat_td(new, "new")}'
@@ -207,7 +212,7 @@ def section_table3(lund: dict) -> str:
     for c in t3["published_cells"]:
         changed = abs(c["delta_pp"]) > 0.005
         rows.append(
-            f'<tr><td>{esc(c["event"].title())}</td><td>{names[c["criterion"]]}</td>'
+            f'<tr><td>{"PSO" if c["event"] == "pso" else esc(c["event"].title())}</td><td>{names[c["criterion"]]}</td>'
             f'<td class="n">{fnum(c["published"], 2)}</td>'
             f'<td class="n"><span class="pub">{fnum(c["shipped"], 2)}</span>'
             f'<small>{chip("reproduced", "ok") if c["reproduces_printed"] else chip("differs", "warn")}</small></td>'
@@ -250,24 +255,22 @@ def section_fig1(lund: dict) -> str:
         for h, v in block["humans"].items():
             rows.append(
                 f'<tr class="human"><td>Annotator {esc(h)}</td><td class="n" colspan="3">{v["n"]}</td><td class="n">-</td>'
-                f'<td class="n">{fnum(np.median(v["duration"]), 0)}</td><td class="n">-</td>'
-                f'<td class="n">{fnum(np.median(v["amplitude"]), 2)}</td><td class="n">-</td></tr>')
+                f'<td class="n">{fnum(np.median(v["duration"]), 0)}</td><td class="n">{fnum(np.median(v["amplitude"]), 2)}</td></tr>')
         for det in DETECTOR_ORDER:
             arms = block["detectors"][det]
             pub, head, new, ch = arms.get("pub"), arms.get("head"), arms.get("new"), arms.get("change")
             if not (pub and new):
                 continue
-            dd, da = ch["duration_d"], ch["amplitude_d"]
             rows.append(
                 f'<tr class="sep"><td>{DETECTOR_NAMES[det]}</td>'
                 f'<td class="n"><span class="pub">{pub["n"]}</span></td><td class="n"><span class="head">{head["n"]}</span></td>'
                 f'<td class="n"><span class="new">{new["n"]}</span></td><td class="n">{fnum(ch["n_change_pct"], 1, True)}%</td>'
                 f'<td class="n">{pair(fnum(np.median(pub["duration"]), 0), fnum(np.median(new["duration"]), 0))}'
-                f'<small>d {fnum(dd, 2, True)} {esc(ch["duration_category"] or "")}</small></td><td class="n">-</td>'
+                f'<small>d {fnum(ch["duration_d"], 2, True)}, {esc(ch["duration_category"] or "")}</small></td>'
                 f'<td class="n">{pair(fnum(np.median(pub["amplitude"]), 2), fnum(np.median(new["amplitude"]), 2))}'
-                f'<small>d {fnum(da, 2, True)} {esc(ch["amplitude_category"] or "")}</small></td><td class="n">-</td></tr>')
+                f'<small>d {fnum(ch["amplitude_d"], 2, True)}, {esc(ch["amplitude_category"] or "")}</small></td></tr>')
         headers = [th("Labeler"), th("Events, published-eq.", "n"), th("Events, HEAD", "n"), th("Events, all fixes", "n"),
-                   th("Change", "n"), th("Median duration, ms", "n"), th("", "n"), th("Median amplitude, deg", "n"), th("", "n")]
+                   th("Change", "n"), th("Median duration, ms", "n"), th("Median amplitude, deg", "n")]
         out.append(f'<h4 class="sub">{event.title()}s</h4>' + table(headers, rows))
     return "".join(out)
 
@@ -392,7 +395,7 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
     for c in check_counts(checks):
         exact_cell = chip_ratio(c.get("exact_ok", 0), c["exact_n"]) if c.get("exact_n") else "-"
         printed_cell = chip_ratio(c.get("printed_ok", 0), c["printed_n"]) if c.get("printed_n") else "-"
-        count_rows.append(f'<tr><td>{esc(c["dataset"])}</td><td>{esc(c["item"])}</td><td class="c">{exact_cell}</td>'
+        count_rows.append(f'<tr><td>{DATASET_LABEL[c["dataset"]]}</td><td>{esc(c["item"])}</td><td class="c">{exact_cell}</td>'
                           f'<td class="c">{printed_cell}</td></tr>')
 
     # deterministic detectors: every alignment cell equals the committed output
@@ -405,7 +408,9 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
     det_n = sum(len(det_status.get(d, [])) for d in deterministic)
     adaptive_bad = sum(1 for d in ("nh", "remodnav") for ok in det_status.get(d, []) if not ok)
     head_checked = [c for c in checks if c.get("head_exact_ok") is not None]
-    head_bad = sum(1 for c in head_checked if not c["head_exact_ok"])
+    head_bad_cells = [c for c in head_checked if not c["head_exact_ok"]]
+    head_bad = len(head_bad_cells)
+    head_d10 = sum(1 for c in head_bad_cells if c["exact_ok"])        # HEAD misses that the published-equivalent arm gets right
 
     # Table 5
     d2 = {(r["measure_key"], r["gt"]): r for r in rows_of(lund, "Fig. 2 / Appendix D2")}
@@ -458,7 +463,7 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
             f'<td class="n">{fnum(fv["pct_fixation"], 2)}% / {fv["fixation_events"]}<small>{fv["trials"]} recordings, {fv["samples"]:,} samples</small></td>'
             f'<td class="n">{fnum(al["pct_fixation"], 2)}% / {al["fixation_events"]}<small>{al["trials"]} recordings, {al["samples"]:,} samples</small></td></tr>')
     residual = [c for c in checks if c["exact_ok"] is False]
-    res_items = "".join(f'<li>{esc(c["dataset"])}, {esc(c["item"])}: {esc(c["measure"])}, GT {esc(c["gt"])}. {esc(c["note"])}</li>'
+    res_items = "".join(f'<li>{DATASET_LABEL[c["dataset"]]}, {esc(c["item"])}: {esc(c["measure"])}, GT {esc(c["gt"])}. {esc(c["note"])}</li>'
                         for c in residual)
     kw_gaps = [abs(c["computed"] - c["exact"]) for c in residual if c["kind"] == "omnibus" and isinstance(c["exact"], float)]
     kw_text = f"largest omnibus statistic difference {max(kw_gaps):.2f}" if kw_gaps else ""
@@ -472,6 +477,8 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
     count_table = ('<div class="tablewrap"><table><thead><tr>' + th("Dataset") + th("Item") + th("Exact vs committed output", "c")
                    + th("Match vs printed", "c") + '</tr></thead><tbody>' + "".join(count_rows) + '</tbody></table></div>')
     by_det_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det.most_common())
+    by_det28 = Counter(c["measure"].split()[0] for c in t28_bad)
+    by_det28_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det28.most_common())
 
     return f"""
 <section id="repro"><h2>Does the "old" arm reproduce the article?</h2>
@@ -482,7 +489,7 @@ the value printed in the article (to its printed precision) and the exact output
   <div><dt>Against the authors' committed output</dt><dd>{e_ok}/{len(exact)}<small>exact to the recorded precision</small></dd></div>
   <div><dt>Against the printed article</dt><dd>{p_ok}/{len(printed)}<small>to the printed precision</small></dd></div>
   <div><dt>Deterministic detectors</dt><dd>{det_ok}/{det_n}<small>I-VT, I-VVT, I-DT, I-DVT, Engbert alignment cells exact</small></dd></div>
-  <div><dt>HEAD against the committed output</dt><dd>{len(head_checked) - head_bad}/{len(head_checked)}<small>alignment cells; the misses are D-10</small></dd></div>
+  <div><dt>HEAD against the committed output</dt><dd>{len(head_checked) - head_bad}/{len(head_checked)}<small>alignment cells; {head_d10} of the {head_bad} misses are I-DT/I-DVT (D-10)</small></dd></div>
 </dl>
 <div class="callout"><p><b>Where the released code and the printed article part ways, the released code is the reference.</b>
 The published-equivalent arm equals the authors' committed notebook output except for {adaptive_bad} NH and REMoDNaV saccade-boundary cells and
@@ -513,11 +520,11 @@ annotator's per-stimulus rows ({" + ".join(f"{n:,}" for n in all_mn_parts)}). Ot
 <details><summary>All regenerated cells outside printed rounding</summary><div class="inner"><ul class="findings">{"".join(t2_items)}</ul></div></details></li>
 <li><b>Table 4.</b> {len(t4_bad)} of {len(t4_all)} printed cells differ from the re-run ({by_det_text}). The re-run equals the authors' committed
 notebook output in {t4_exact_ok} of {len(t4_exact)} cells, so the printed table appears to come from a different run: {nh_text} (for example NH
-fixation onset, GT RA: printed 75.0%, committed and re-run 69.8%), I-DT and I-DVT differ by a few tenths, one I-VT RTO is printed with the
+fixation onset, GT RA: printed 75.0%, committed and re-run 69.8%), I-DT and I-DVT differ by a few tenths, Engbert in two cells by a tenth of a hit-rate point, one I-VT RTO is printed with the
 opposite sign, and the second annotator's fixation-offset hit rate for GT RA is printed as 95.2% where the output says 98.2%.
 <details><summary>All {len(t4_bad)} cells</summary><div class="inner">{cells_table(t4_bad)}</div></details></li>
 <li><b>Appendix J1, Table 28.</b> RTO is listed without sign (absolute values), unlike Table 4. Comparing absolute values,
-{len(t28_bad)} of {len(t28_all)} cells still differ from the re-run, again equal to the committed output: I-DT and I-DVT by a few tenths, and
+{len(t28_bad)} of {len(t28_all)} cells still differ from the re-run ({by_det28_text}), again equal to the committed output: I-DT and I-DVT by a few tenths, NH for GT MN by 0.1 in RTO, and
 REMoDNaV for GT MN (printed hit rates 81.1% and 71.5%; output 82.5% and 74.0%).
 <details><summary>All {len(t28_bad)} cells</summary><div class="inner">{cells_table(t28_bad)}</div></details></li>
 <li><b>HFC results text.</b> "82% and 84% of samples ... 753 and 750 distinct fixation events" mixes two scopes: the percentages are
@@ -554,11 +561,11 @@ def section_summary(bundles: Dict[str, dict], commit: str) -> str:
         ds_rows = [r for r in friedman if r["dataset"] == dataset]
         changed = [r for r in ds_rows if leader_of(r["arms"]["pub"]) != leader_of(r["arms"]["new"])]
         if not changed:
-            return f"{dataset}: none of {len(ds_rows)} Friedman tests changes its top-ranked detector."
+            return f"{DATASET_LABEL[dataset]}: none of {len(ds_rows)} Friedman tests changes its top-ranked detector."
         pairs = Counter((det_name(leader_of(r["arms"]["pub"])), det_name(leader_of(r["arms"]["new"]))) for r in changed)
         pair_text = ", ".join(f"{a} to {b} in {n}" for (a, b), n in pairs.most_common())
         kept = all(top2(r["arms"]["pub"]) == top2(r["arms"]["new"]) for r in changed)
-        return (f"{dataset}: {len(changed)} of {len(ds_rows)} Friedman tests change their top-ranked detector ({pair_text})"
+        return (f"{DATASET_LABEL[dataset]}: {len(changed)} of {len(ds_rows)} Friedman tests change their top-ranked detector ({pair_text})"
                 + ("; in every one the same two detectors stay first and second and only their order reverses." if kept else "."))
 
     lund_ranking, hfc_ranking = ranking_text("lund2013"), ranking_text("hfc")
@@ -645,7 +652,8 @@ and once with all still-deferred fixes merged. This section lists what moved; th
   <div><dt>Significance flips</dt><dd>{len(flips)}<small>crossing p = 0.05</small></dd></div>
   <div><dt>Cohen category shifts</dt><dd>{len(shifts)}<small>Kendall's W, eta squared, rank-biserial r</small></dd></div>
   <div><dt>Direction changes</dt><dd>{len(signs)}<small>sign of the onset-offset effect</small></dd></div>
-  <div><dt>Top-ranked detector changed</dt><dd>{len(leader_changes)}<small>of {len(friedman)} Friedman tests</small></dd></div>
+  <div><dt>Top-ranked detector changed</dt><dd>{len(leader_changes)}<small>of {len(friedman)} Friedman tests, by mean rank</small></dd></div>
+  <div><dt>Matching cells at Cohen "small" or larger</dt><dd>{len(meaningful_cells)}<small>of {len(cells)} detector cells in Table 4 and Table 28</small></dd></div>
 </dl>
 <div class="callout {"ok" if none_changed else "warn"}"><p><b>{verdict}</b> {ctx_a} Effect sizes sit in the same Cohen band before and after ({cat_text}).</p></div>
 <div class="callout warn"><p><b>What does move is who ranks first.</b> {len(leader_changes)} of {len(friedman)} Friedman tests change their top-ranked detector by mean rank, {len(hfc_engbert_lost)} of them on HFC where NH overtakes Engbert (descriptive; not a significance result).</p></div>
@@ -654,12 +662,12 @@ and once with all still-deferred fixes merged. This section lists what moved; th
 <ul class="findings">
 <li><b>Omnibus statistics move, conclusions do not.</b> The largest change in a test statistic is {esc(biggest_q["item"])}, {esc(biggest_q["measure"])}, GT {biggest_q["gt"]}:
 {fnum(biggest_q["arms"]["pub"]["stat"], 1)} {arrow()} {fnum(biggest_q["arms"]["new"]["stat"], 1)} ({fnum(dq, 1, True)}); the largest change in an effect size is {fnum(deff, 3, True)}
-({esc(biggest_eff["dataset"])}, {esc(biggest_eff["measure"])}, GT {biggest_eff["gt"]}, {EFFECT_LABEL[biggest_eff["arms"]["pub"]["effect_kind"]]}).</li>
+({DATASET_LABEL[biggest_eff["dataset"]]}, {esc(biggest_eff["measure"])}, GT {biggest_eff["gt"]}, {EFFECT_LABEL[biggest_eff["arms"]["pub"]["effect_kind"]]}).</li>
 <li><b>Ranking (mean ranks, descriptive).</b> {lund_ranking} {("(" + lund_lines + ")") if lund_lines else ""} On the article's claim that saccade onsets are best identified by REMoDNaV and Engbert, both stay first and second on Lund2013.
 {hfc_ranking} The article says Engbert "consistently matched or outperformed all other detectors in both datasets"; on HFC, NH now has the higher mean rank than Engbert in {len(hfc_engbert_lost)} of {hfc_friedman_n} Friedman tests. Mean ranks say which detector scored higher more often, not whether the difference is significant: that is a pairwise question this report does not evaluate.
 The lowest-ranked detector changes in {len(bottom_changes)} of {len(friedman)} tests.</li>
 <li><b>Event matching (Table 4, Table 28).</b> {len(meaningful_cells)} of {len(cells)} detector cells reach Cohen's "small" or larger, {len(hit_h_reached)} of them on hit rate. The largest raw change is
-{DETECTOR_NAMES[biggest_hit["detector"]]}, {biggest_hit["event"]} {biggest_hit["channel"]}, GT {biggest_hit["gt"]} ({biggest_hit["dataset"]}): hit rate {fnum(dhit, 1, True)} pp. NH's hit rate moves by
+{DETECTOR_NAMES[biggest_hit["detector"]]}, {biggest_hit["event"]} {biggest_hit["channel"]}, GT {biggest_hit["gt"]} ({DATASET_LABEL[biggest_hit["dataset"]]}): hit rate {fnum(dhit, 1, True)} pp. NH's hit rate moves by
 {hit_range("lund2013", "nh")} on Lund2013 and {hit_range("hfc", "nh")} on HFC, and Engbert's RTO by up to {fnum(max(eng_rto), 2)} samples.</li>
 <li><b>Table 3 and C-1.</b> {len(moved3)} velocity cells move: {moved3_text}. {"All are negligible by Cohen's h, but" if all_negligible3 else "Some are beyond negligible by Cohen's h, and"} two sentences in the Methods text
 would no longer be true as written: "most (over 75%) [saccades] have a minimum velocity below" 45 deg/s becomes {fnum(s75["corrected"], 1)}%, and "28% of fixations exceed" it becomes {fnum(s28["corrected"], 1)}%.</li>
@@ -675,6 +683,9 @@ would no longer be true as written: "most (over 75%) [saccades] have a minimum v
 <h4 class="sub">Friedman tests, Kendall's W</h4>{effect_chart([r for r in comparable if r["test"] == "Friedman"], with_dataset=True)}
 <h4 class="sub">Kruskal-Wallis tests, eta squared</h4>{effect_chart([r for r in comparable if r["test"] == "Kruskal-Wallis"], with_dataset=True)}
 <h4 class="sub">Onset versus offset, Wilcoxon signed-rank r</h4>{effect_chart([r for r in comparable if r["test"] == "Wilcoxon signed-rank"], with_dataset=True)}
+
+<h4 class="sub">The eight largest effect-size changes</h4>
+{omnibus_table(ledger[:8], with_item=True)}
 
 <details><summary>Full ledger: all {n_tests} omnibus comparisons, largest effect-size change first</summary><div class="inner">
 {omnibus_table(ledger, with_item=True)}</div></details>
@@ -783,7 +794,7 @@ def git_commit() -> str:
 
 def main():
     out_path = sys.argv[1]
-    page = build(load_bundles(), git_commit())
+    page = build(load_bundles(), git_commit()).encode("ascii", "xmlcharrefreplace").decode("ascii")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out_path} ({len(page) / 1024:.0f} KB)")

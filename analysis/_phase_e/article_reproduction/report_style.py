@@ -15,7 +15,7 @@ FONTS_LINK = (
 
 CSS = """
 :root{
-  --bg:#F3F5F8; --surface:#FFFFFF; --sunken:#EEF1F5; --ink:#17202E; --muted:#576377; --faint:#8593A6;
+  --bg:#F3F5F8; --surface:#FFFFFF; --sunken:#EEF1F5; --ink:#17202E; --muted:#546074; --faint:#66738A;
   --rule:#D8DEE6; --rule-soft:#E7EBF0;
   --pub:#2A5A8C; --head:#7B8899; --new:#C55E17;
   --ok:#23744F; --ok-bg:#DFF1E7; --warn:#8F6209; --warn-bg:#F7EBCB; --bad:#A63528; --bad-bg:#F5DEDA;
@@ -27,7 +27,7 @@ CSS = """
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     color-scheme:dark;
-    --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#6F7D91;
+    --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#8593A6;
     --rule:#2A3646; --rule-soft:#212B39;
     --pub:#78AEE3; --head:#8794A5; --new:#F09452;
     --ok:#5CC08F; --ok-bg:#16332A; --warn:#E3B653; --warn-bg:#382D14; --bad:#F08578; --bad-bg:#3B1E1B;
@@ -36,7 +36,7 @@ CSS = """
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#6F7D91;
+  --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#8593A6;
   --rule:#2A3646; --rule-soft:#212B39;
   --pub:#78AEE3; --head:#8794A5; --new:#F09452;
   --ok:#5CC08F; --ok-bg:#16332A; --warn:#E3B653; --warn-bg:#382D14; --bad:#F08578; --bad-bg:#3B1E1B;
@@ -70,8 +70,8 @@ p{margin:8px 0}
 .callout.bad{border-left-color:var(--bad);background:var(--bad-bg)}
 .callout.ok{border-left-color:var(--ok);background:var(--ok-bg)}
 .callout p:first-child{margin-top:0}.callout p:last-child{margin-bottom:0}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);margin:18px 0}
-.facts > div{background:var(--surface);padding:12px 14px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px;margin:18px 0}
+.facts > div{background:var(--surface);border:1px solid var(--rule);padding:12px 14px}
 .facts dt{font:600 10.5px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:0 0 4px}
 .facts dd{margin:0;font:500 22px/1.2 var(--mono);letter-spacing:-.01em}
 .facts dd small{display:block;font:400 12px/1.4 var(--sans);color:var(--muted);letter-spacing:0;margin-top:3px}
@@ -101,7 +101,8 @@ td.n .pub,td.n .new,td.n .head{font-weight:500}
 .legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:12px;color:var(--muted);margin:8px 0}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .legend i.pub{background:var(--pub)}.legend i.head{border:1.5px solid var(--head)}.legend i.new{background:var(--new)}
-svg.chart{display:block;width:100%;max-width:820px;height:auto;margin:10px 0}
+.chartwrap{overflow-x:auto;max-width:820px;margin:10px 0}
+svg.chart{display:block;width:100%;min-width:680px;height:auto}
 svg.chart text{font:400 11px var(--sans);fill:var(--muted)}
 svg.chart .lbl{fill:var(--ink)}
 svg.chart .tick{fill:var(--faint);font:400 10px var(--mono)}
@@ -198,7 +199,7 @@ def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], ben
         if new is not None:
             out.append(f'<circle class="d-new" cx="{x(new):.1f}" cy="{cy:.1f}" r="4.6"/>')
     out.append("</svg>")
-    return "".join(out)
+    return '<div class="chartwrap">' + "".join(out) + "</div>"
 
 
 ARM_LEGEND = (
