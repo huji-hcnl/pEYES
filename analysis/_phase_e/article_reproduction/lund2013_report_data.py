@@ -1,318 +1,456 @@
 """
-Extracts every Lund2013 result in scope (see docs/CODE_REVIEW.md and this session's own plan) from the merged
-article-reproduction pipeline cache, comparing the OLD (real, published) detector set against the NEW
-(all-Phase-E-fixes-merged) set. Reuses the exact statistics functions the article's own notebooks call - see
-each section below for the specific notebook/cell this mirrors. Omnibus tests only (Friedman/Kruskal-Wallis),
-per the finalized report scope - no individual pairwise post-hoc cells.
+Extracts every in-scope Lund2013 result (Table 2, Table 3, Fig. 1-6 and Appendices D2/E2/F2/G2/H2/L3; omnibus tests
+only - no pairwise post-hoc cells) for the three detector arms (see lund2013_helpers.py: PUB = published-equivalent,
+HEAD = as shipped today, NEW = all still-deferred Phase E fixes merged) and compares them. Each section mirrors the
+article's own notebook cell for cell (named in its docstring), reusing `analysis/statistics/` unchanged.
 
-Prerequisite: lund2013_run_processing.py must have been run first (under the floor-pinned venv). Requires
-PYTHONPATH pointed at this worktree - see this repo's CLAUDE.md on the editable-install trap.
+Prerequisites: lund2013_run_processing.py and lund2013_run_processing_pub.py ran under the floor-pinned venv.
+This script only *reads* those caches, and must run under an environment whose scipy accepts `nan_policy` in
+`friedmanchisquare` (>= 1.12; the floor-pinned 1.11.4 does not) - the project's shared venv works. PYTHONPATH must
+point at this worktree and PEYES_ANALYSIS_BASE_DIR at the base directory holding the floor-run caches.
 
 Run: python -m analysis._phase_e.article_reproduction.lund2013_report_data
 """
 import os
 import pickle
+import time
+import warnings
+from typing import Dict, List
 
 import numpy as np
 import pandas as pd
 import peyes
-from scipy.stats import wilcoxon
 
 import analysis.utils as u
 import analysis.statistics.sample_metrics as sm
 import analysis.statistics.channel_sdt as ch_sdt
 import analysis.statistics.channel_time_diffs as ctd
-from analysis._phase_e.article_reproduction.lund2013_helpers import (
-    DATASET_NAME, PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, OLD_KEYS, NEW_KEYS,
-)
+from peyes._DataModels.EventLabelEnum import EventLabelEnum
 from analysis._phase_e.event_velocity_corrected import create_corrected_events
 from analysis._phase_e.event_velocity_impact import (
     ORIG_THRESHOLDS, ANDERSSON_EXTENDED_THRESHOLDS, BIRAWO_THRESHOLDS, _load_image_events_series,
-    _calc_threshold_percentiles,
+    _calc_threshold_percentiles, _labels_to_events, _events_df_to_series,
+)
+from analysis._phase_e.article_reproduction import published_reference as pubref
+from analysis._phase_e.article_reproduction import report_common as rc
+from analysis._phase_e.article_reproduction.committed_reference import load_committed
+from analysis._phase_e.article_reproduction.report_context import (
+    DatasetContext, print_omnibus_rows, print_check_summary,
+)
+from analysis._phase_e.article_reproduction.lund2013_helpers import (
+    DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
+    PUB_KEYS, HEAD_KEYS, NEW_KEYS,
 )
 
+warnings.filterwarnings("ignore")
+
+GT_COLS = [GT1, GT2]
+KEYS = {"pub": PUB_KEYS, "head": HEAD_KEYS, "new": NEW_KEYS}
+CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, GT_COLS, KEYS, MULTI_COMP)
 FIXATION_LABEL, SACCADE_LABEL = 1, 2
-THRESHOLD = 5  # samples; matches the article's own Delta_t<=5 convention throughout
-
-# Published reference values (from the article's own main text / AppendixE's committed notebook output),
-# used only as a sanity check that this harness's OLD side reproduces them - not hardcoded into any comparison.
-PUBLISHED_REFERENCE = {
-    "fig2_kappa_friedman": {"RA": (76.5, None), "MN": (61.6, None)},
-    "appendixE_fixation_dprime_friedman": {"RA": (70.502712, 3.224626e-13), "MN": (53.953548, 7.537991e-10)},
-    "appendixE_saccade_dprime_friedman": {"RA": (78.646900, 6.798216e-15), "MN": (56.205656, 2.645147e-10)},
-    "fig3_fixation_onset_kruskal": {"RA": (997.7, None), "MN": (751.9, None)},
-    "fig3_fixation_offset_kruskal": {"RA": (2070.3, None), "MN": (1394.4, None)},
-    "fig3_saccade_onset_kruskal": {"RA": (2375.9, None), "MN": (1527.6, None)},
-    "fig3_saccade_offset_kruskal": {"RA": (1301.5, None), "MN": (793.3, None)},
-    "fig4_fixation_onset_friedman_ra": 84.6,
-    "fig4_fixation_offset_friedman_ra": 79.4,
-    "fig5_saccade_onset_friedman_ra": 86.9,
-    "fig5_saccade_offset_friedman_ra": 73.7,
-    "fig6_saccade_onset_offset_wilcoxon": {"RA": (9348, 0.001), "MN": (4671, 0.001)},
-}
+THRESHOLD = 5           # samples; the article's dt<=5 convention for boundary sensitivity
+MATCHING_THRESHOLD = 20  # samples; matches farther apart than this are not "hits" (fig3-temporal_alignment.ipynb)
+EVENT_NAMES = {FIXATION_LABEL: "fixation", SACCADE_LABEL: "saccade"}
+CHANNELS = (peyes.constants.ONSET_STR, peyes.constants.OFFSET_STR)
+DETECTOR_ORDER = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
 
 
-def _restrict(df: pd.DataFrame, keys) -> pd.DataFrame:
-    """ Restrict a labeler-columned DataFrame to `keys` plus GT1/GT2 (needed so friedman_nemenyi/
-    kruskal_wallis_dunns compare exactly one 7-detector group at a time, not old+new pooled together). """
-    return df.T[df.T.index.get_level_values(u.PRED_STR).isin(list(keys) + [GT1, GT2])].T
+########################################################################################################################
+# Table 2 - raw annotation statistics (regenerated, not assumed; label_distribution.ipynb)
+########################################################################################################################
+
+def _sample_stats(dataframe: pd.DataFrame, labeler: str) -> pd.DataFrame:
+    """ label_distribution.ipynb cell 7, verbatim. """
+    subset = dataframe[dataframe[labeler].notnull()]
+    counts = pd.concat([
+        subset.groupby("stimulus_type").size().rename("num_samples"),
+        subset.groupby("stimulus_type")["subject_id"].nunique().rename("num_subjects"),
+        subset.groupby("stimulus_type")["trial_id"].nunique().rename("num_trials"),
+    ], axis=1)
+    counts.loc["total"] = pd.Series(
+        [len(subset), subset["subject_id"].nunique(), subset["trial_id"].nunique()], index=counts.columns
+    )
+    stats = pd.concat([
+        subset[labeler].value_counts(dropna=True, normalize=True).sort_index().rename("total"),
+        subset.groupby("stimulus_type")[labeler].value_counts(dropna=True, normalize=True).unstack().fillna(0).T,
+    ], axis=1).T * 100
+    return pd.concat([counts, stats], axis=1)
 
 
-def section_table2_raw_annotation_stats() -> dict:
-    """ Table 2: raw annotation descriptive stats (sample/event % per label) - expected unaffected by any Phase
-    E fix (pure label counts from raw annotations, no detector or velocity involved), but verified empirically
-    here rather than assumed, per instruction: computed once (there is only one "version" - RA/MN's own raw
-    annotations never go through any detector code at all), and separately cross-checked against
-    create_corrected_events to confirm C-1 doesn't change label/event *counts* either (only derived velocity
-    values, which this table doesn't report). """
-    print("\n=== Table 2: raw annotation descriptive stats (sanity check, not old-vs-new) ===")
+def _count_events(series: pd.Series) -> pd.DataFrame:
+    """ label_distribution.ipynb cells 12-14 (`count_events` + percentages); `all_stim_counts` is built with a real
+    MultiIndex instead of a list of tuples, otherwise identical. """
+    lbl_counts = {}
+    for lbl in EventLabelEnum:
+        sub_series = series[series.map(lambda evnt, l=lbl: evnt.label == l)]
+        counts = sub_series.groupby(level=[peyes.constants.STIMULUS_TYPE_STR, "annotator"]).size().unstack(1)
+        counts["BOTH"] = counts.sum(axis=1)
+        lbl_counts[lbl.name] = counts
+    res = pd.concat(lbl_counts, axis=0, keys=lbl_counts.keys()).dropna(axis=0, how='all')
+    res = res.unstack(0).stack(0, future_stack=True)
+    all_stim = res.groupby(level=1).sum()
+    all_stim.index = pd.MultiIndex.from_tuples([("ALL", lblr) for lblr in all_stim.index], names=res.index.names)
+    res = pd.concat([res, all_stim], axis=0)
+    res = res.reindex(["ALL", "image", "video", "moving_dot"], level=0, axis=0)
+    res['total'] = res.sum(axis=1)
+    return res
+
+
+def section_table2() -> dict:
+    print("\n=== Table 2: raw annotation statistics (regenerated with both event constructors) ===")
     dataset = u.load_dataset(DATASET_NAME, verbose=False)
-    trial_ids = dataset[peyes.constants.TRIAL_ID_STR].unique()
+    stats = {annot: _sample_stats(dataset, annot) for annot in GT_COLS}
+    counts = {}
+    for name, create_fn in (("shipped_events", peyes.create_events), ("corrected_events", create_corrected_events)):
+        events = _labels_to_events(dataset, create_fn)
+        counts[name] = _count_events(_events_df_to_series(events, min_num_samples=2))
+    stim_map = {"all": ("ALL", "total"), "image": ("image", "image"), "video": ("video", "video"),
+                "moving_dot": ("moving_dot", "moving_dot")}
+    label_cols = [0, 1, 2, 3, 4, 5]
+    event_cols = ["FIXATION", "SACCADE", "PSO", "SMOOTH_PURSUIT", "BLINK"]
+    rows = []
+    for (stim, annot), published in pubref.TABLE2.items():
+        ev_key, st_key = stim_map[stim]
+        subj, sess, samples, n_events, pct_labels, pct_events = published
+        st_row = stats[annot].loc[st_key]
+        regenerated = {"subjects": st_row["num_subjects"], "sessions": st_row["num_trials"],
+                       "samples": st_row["num_samples"],
+                       "pct_labels": tuple(float(st_row.get(c, 0.0)) for c in label_cols)}
+        per_events = {}
+        for name, table in counts.items():
+            row = table.loc[(ev_key, annot)]
+            per_events[name] = {"n_events": float(row["total"]),
+                                "pct_events": tuple(100.0 * float(row.get(c, 0.0)) / float(row["total"])
+                                                    for c in event_cols)}
+        regenerated["events"] = per_events
+        max_shipped_vs_corrected = float(max(
+            abs(per_events["shipped_events"]["n_events"] - per_events["corrected_events"]["n_events"]),
+            np.max(np.abs(np.array(per_events["shipped_events"]["pct_events"]) -
+                          np.array(per_events["corrected_events"]["pct_events"]))),
+        ))
+        shipped = per_events["shipped_events"]
+        printed_cells = {"subjects": (regenerated["subjects"], subj), "sessions": (regenerated["sessions"], sess),
+                         "samples": (regenerated["samples"], samples), "events": (shipped["n_events"], n_events)}
+        for name_, reg_v, pub_v in zip(("U/I", "FIX", "SAC", "PSO", "SP", "BLI"), regenerated["pct_labels"], pct_labels):
+            printed_cells[f"%labels {name_}"] = (reg_v, pub_v)
+        for name_, reg_v, pub_v in zip(("FIX", "SAC", "PSO", "SP", "BLI"), shipped["pct_events"], pct_events):
+            printed_cells[f"%events {name_}"] = (reg_v, pub_v)
+        # a value printed to one decimal is within 0.05 of the exact one; counts must match exactly
+        mismatched = {
+            k: {"regenerated": r, "printed": pr} for k, (r, pr) in printed_cells.items()
+            if abs(r - pr) > (0.0 if k in ("subjects", "sessions", "samples", "events") else 0.0501)
+        }
+        rows.append({
+            "stimulus": stim, "annotator": annot, "published": published, "regenerated": regenerated,
+            "max_abs_diff_shipped_vs_corrected": max_shipped_vs_corrected, "matches_published": not mismatched,
+            "mismatched_cells": mismatched,
+        })
+        detail = ", ".join(f"{k} {v['regenerated']:.2f} vs printed {v['printed']}" for k, v in mismatched.items())
+        print(f"  {stim:>10}/{annot}: printed row reproduced: {not mismatched}" + (f" (differs: {detail})" if detail else "")
+              + f"; shipped-vs-corrected events max abs diff: {max_shipped_vs_corrected:.3g}")
+    return {"rows": rows}
+
+
+########################################################################################################################
+# Table 3 - threshold coverage (event-features.ipynb; C-1 is the only fix that can touch it)
+########################################################################################################################
+
+def _both(tables: dict, name: str, arm: str, label: str, feature: str, op: str) -> float:
+    return float(tables[name][arm].loc[(label, "both"), (feature, op)])
+
+
+def _table3_published_cells(tables: dict) -> List[dict]:
+    """ Each printed Table 3 coverage cell, regenerated from the shipped and corrected events. Duration ranges are
+    joint criteria: min-side and max-side failures are disjoint, so joint = min + max - 100. """
+    ext = "andersson_extended"
+    cells = []
+    for (event, feature), published in pubref.TABLE3.items():
+        label = event.upper()
+        values = {}
+        for arm in ("shipped", "corrected"):
+            if feature == "duration":
+                values[arm] = (_both(tables, ext, arm, label, "duration", "min")
+                               + _both(tables, ext, arm, label, "duration", "max") - 100.0)
+            elif feature == "dispersion":
+                values[arm] = _both(tables, ext, arm, label, "dispersion", "max" if event == "fixation" else "min")
+            elif (event, feature) == ("fixation", "peak_velocity"):
+                values[arm] = _both(tables, ext, arm, label, "peak_velocity", "max")
+            elif (event, feature) == ("saccade", "peak_velocity"):    # the printed criterion is 45 <= v_max <= 1000
+                values[arm] = (_both(tables, ext, arm, label, "peak_velocity", "min")
+                               + _both(tables, ext, arm, label, "peak_velocity", "max") - 100.0)
+            elif (event, feature) == ("saccade", "min_velocity"):
+                values[arm] = _both(tables, ext, arm, label, "min_velocity", "min")
+        h = rc.cohens_h(values["shipped"] / 100, values["corrected"] / 100)
+        tolerance = 0.0051 + (0.05 if abs(published * 10 - round(published * 10)) < 1e-9 else 0.0)
+        cells.append({
+            "event": event, "criterion": feature, "published": published, "shipped": values["shipped"],
+            "corrected": values["corrected"], "delta_pp": values["corrected"] - values["shipped"],
+            "h": h, "category": rc.effect_category(h, "h"),
+            "reproduces_printed": bool(abs(values["shipped"] - published) <= tolerance),
+        })
+    return cells
+
+
+def _table3_text_statements(tables: dict) -> List[dict]:
+    """ Percentages quoted in the Methods text next to Table 3, before and after C-1. """
+    ext = "andersson_extended"
+
+    def both(arm, label, feature, op):
+        return _both(tables, ext, arm, label, feature, op)
+
+    return [
+        {"statement": "over 99% of saccades exceed the velocity threshold (45 deg/s)",
+         "shipped": both("shipped", "SACCADE", "peak_velocity", "min"),
+         "corrected": both("corrected", "SACCADE", "peak_velocity", "min")},
+        {"statement": "most (over 75%) saccades have a minimum velocity below 45 deg/s",
+         "shipped": 100 - both("shipped", "SACCADE", "min_velocity", "min"),
+         "corrected": 100 - both("corrected", "SACCADE", "min_velocity", "min")},
+        {"statement": "28% of fixations exceed 45 deg/s",
+         "shipped": 100 - both("shipped", "FIXATION", "peak_velocity", "max"),
+         "corrected": 100 - both("corrected", "FIXATION", "peak_velocity", "max")},
+        {"statement": "the dispersion threshold covers over 98% of fixations",
+         "shipped": both("shipped", "FIXATION", "dispersion", "max"),
+         "corrected": both("corrected", "FIXATION", "dispersion", "max")},
+        {"statement": "the dispersion threshold covers 79% of saccades",
+         "shipped": both("shipped", "SACCADE", "dispersion", "min"),
+         "corrected": both("corrected", "SACCADE", "dispersion", "min")},
+    ]
+
+
+def section_table3() -> dict:
+    print("\n=== Table 3: threshold coverage of the raters' own events (shipped vs C-1-corrected velocities) ===")
+    shipped_series = _load_image_events_series(peyes.create_events)
+    corrected_series = _load_image_events_series(create_corrected_events)
+    tables = {}
+    for name, thresholds in (("orig", ORIG_THRESHOLDS), ("andersson_extended", ANDERSSON_EXTENDED_THRESHOLDS),
+                             ("birawo", BIRAWO_THRESHOLDS)):
+        tables[name] = {
+            "shipped": _calc_threshold_percentiles(shipped_series, thresholds),
+            "corrected": _calc_threshold_percentiles(corrected_series, thresholds),
+        }
+    published_cells = _table3_published_cells(tables)
+    for cell in published_cells:
+        print(f"  {cell['event']:>8} {cell['criterion']:<14} printed {cell['published']:>6} | shipped {cell['shipped']:.2f} "
+              f"(reproduces: {cell['reproduces_printed']}) | corrected {cell['corrected']:.2f} "
+              f"(h={cell['h']:+.3f} {cell['category']})")
+    return {"tables": tables, "published_cells": published_cells, "text_statements": _table3_text_statements(tables)}
+
+
+########################################################################################################################
+# Fig. 1 - event count / duration / amplitude per labeler (fig1-detector_feature_comparisons.ipynb)
+########################################################################################################################
+
+def _distribution_shift(old: np.ndarray, new: np.ndarray) -> dict:
+    if len(old) < 2 or len(new) < 2:
+        return {"median_change": float("nan"), "d": float("nan"), "category": None}
+    d = rc.cohens_d(np.mean(old), np.std(old, ddof=1), len(old), np.mean(new), np.std(new, ddof=1), len(new))
+    return {"median_change": float(np.median(new) - np.median(old)), "d": d, "category": rc.effect_category(d, "d")}
+
+
+def section_fig1() -> dict:
+    """ Which events Fig. 1 plots is decided by `is_outlier`; in `analysis/` the velocity/acceleration outlier bounds
+    are disabled (`analysis/utils.py`), so C-1 cannot change that - the pipeline's own events.pkl is used as is. """
+    print("\n=== Fig. 1: event count / duration / amplitude per labeler (outlier events excluded, as plotted) ===")
+    stim_trials = u.get_trials_for_stimulus_type(DATASET_NAME, STIMULUS_TYPE)
+
+    def image_events(directory: str) -> pd.DataFrame:
+        events = pd.read_pickle(os.path.join(directory, DATASET_NAME, f"{peyes.constants.EVENTS_STR}.pkl"))
+        events = events.xs(1, level=peyes.constants.ITERATION_STR, axis=1)
+        events = events.loc[:, events.columns.get_level_values(peyes.constants.TRIAL_ID_STR).isin(stim_trials)]
+        return events.dropna(axis=0, how="all")
+
+    sources = {"main": image_events(PROCESSED_DATA_DIR)}
+    if os.path.isfile(os.path.join(PUB_PROCESSED_DATA_DIR, DATASET_NAME, f"{peyes.constants.EVENTS_STR}.pkl")):
+        sources["pub"] = image_events(PUB_PROCESSED_DATA_DIR)
+
+    def features(labeler: str, label: EventLabelEnum) -> dict:
+        source = sources["pub"] if labeler in rc.PUB_ONLY_KEYS else sources["main"]
+        all_events = source.xs(labeler, level=peyes.constants.LABELER_STR, axis=1).stack().dropna()
+        events = [e for e in all_events if e.label == label]
+        summary = peyes.summarize_events(events) if events else pd.DataFrame()
+        if summary.empty:
+            return {"n_all": len(events), "n": 0, "duration": np.array([]), "amplitude": np.array([])}
+        inliers = summary[~summary["is_outlier"]]
+        return {"n_all": len(events), "n": int(len(inliers)),
+                "duration": inliers[peyes.constants.DURATION_STR].dropna().values.astype(float),
+                "amplitude": inliers[peyes.constants.AMPLITUDE_STR].dropna().values.astype(float)}
+
     result = {}
-    for annot in (GT1, GT2):
-        counts_buggy, counts_fixed = {}, {}
-        for tr in trial_ids:
-            trial = dataset[dataset[peyes.constants.TRIAL_ID_STR] == tr]
-            if annot not in trial.columns:
-                continue
-            t = trial[peyes.constants.T].values
-            x = trial[peyes.constants.X].values
-            y = trial[peyes.constants.Y].values
-            pu = trial[peyes.constants.PUPIL].values
-            vd = trial[peyes.constants.VIEWER_DISTANCE_STR].iloc[0]
-            ps = trial[peyes.constants.PIXEL_SIZE_STR].iloc[0]
-            labels = trial[annot].values
-            buggy_events = peyes.create_events(labels, t, x, y, pu, vd, ps)
-            fixed_events = create_corrected_events(labels, t, x, y, pu, vd, ps)
-            for e in buggy_events:
-                counts_buggy[e.label] = counts_buggy.get(e.label, 0) + 1
-            for e in fixed_events:
-                counts_fixed[e.label] = counts_fixed.get(e.label, 0) + 1
-        identical = counts_buggy == counts_fixed
-        print(f"{annot}: event counts per label identical old-vs-new: {identical}")
-        print(f"  old: {counts_buggy}")
-        print(f"  new: {counts_fixed}")
-        result[annot] = {"old": counts_buggy, "new": counts_fixed, "identical": identical}
-    return result
-
-
-def section_fig2_sample_agreement() -> dict:
-    """ Fig 2 + Appendix D2: Cohen's kappa/MCC/1-NLD sample agreement, Friedman omnibus test.
-    Mirrors analysis/_article_results/lund2013/detector_analysis/fig2-sample_level_agreement.ipynb. """
-    print("\n=== Fig 2 + Appendix D2: sample-level agreement (Cohen's kappa/MCC/1-NLD), Friedman ===")
-    global_measures = sm.load_global_metrics(
-        DATASET_NAME, PROCESSED_DATA_DIR, stimulus_type=STIMULUS_TYPE, metric=None, iteration=1
-    )
-    result = {}
-    for label, keys in (("old", OLD_KEYS), ("new", NEW_KEYS)):
-        sub = _restrict(global_measures, keys)
-        stats_, pvals, _, _ = sm.friedman_nemenyi(sub, [GT1, GT2])
-        print(f"-- {label} --")
-        print(pd.concat([stats_, pvals], axis=1, keys=["Q", "p"]))
-        result[label] = {"Q": stats_, "p": pvals}
-    ref = PUBLISHED_REFERENCE["fig2_kappa_friedman"]
-    print(f"Published reference (kappa, RA/MN): {ref} - compare against 'old' Q above")
-    return result
-
-
-def section_appendixE_sample_sensitivity() -> dict:
-    """ Appendix E2: sample-level fixation/saccade sensitivity (d'/f1), Friedman omnibus test.
-    Mirrors analysis/_article_results/lund2013/detector_analysis/AppendixE-discriminability_sample_level.ipynb. """
-    print("\n=== Appendix E2: sample-level fixation/saccade sensitivity (d'/f1), Friedman ===")
-    fixation_sdt = sm.load_sdt(
-        DATASET_NAME, PROCESSED_DATA_DIR, label=FIXATION_LABEL, stimulus_type=STIMULUS_TYPE, metric=None, iteration=1
-    )
-    fixation_sdt = fixation_sdt.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]]
-    fixation_sdt = fixation_sdt.rename(index=lambda idx: f"fixation_{idx}")
-    saccade_sdt = sm.load_sdt(
-        DATASET_NAME, PROCESSED_DATA_DIR, label=SACCADE_LABEL, stimulus_type=STIMULUS_TYPE, metric=None
-    )
-    saccade_sdt = saccade_sdt.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]]
-    saccade_sdt = saccade_sdt.rename(index=lambda idx: f"saccade_{idx}")
-    fixation_saccade_sdt = pd.concat([fixation_sdt, saccade_sdt], axis=0)
-
-    result = {}
-    for label, keys in (("old", OLD_KEYS), ("new", NEW_KEYS)):
-        sub = _restrict(fixation_saccade_sdt, keys)
-        stats_, pvals, _, _ = sm.friedman_nemenyi(sub, [GT1, GT2])
-        print(f"-- {label} --")
-        print(pd.concat([stats_, pvals], axis=1, keys=["Q", "p"]))
-        result[label] = {"Q": stats_, "p": pvals}
-    print(f"Published reference: {PUBLISHED_REFERENCE['appendixE_fixation_dprime_friedman']} (fixation d')")
-    print(f"Published reference: {PUBLISHED_REFERENCE['appendixE_saccade_dprime_friedman']} (saccade d')")
-    return result
-
-
-def section_fig3_table4_temporal_alignment() -> dict:
-    """ Table 4 + Fig 3 + Appendix F2: hit-rate/RTO/RTD + Kruskal-Wallis omnibus on temporal misalignment.
-    Mirrors analysis/_article_results/lund2013/detector_analysis/fig3-temporal_alignment.ipynb. """
-    print("\n=== Table 4 + Fig 3 + Appendix F2: temporal alignment (hit-rate/RTO/RTD), Kruskal-Wallis ===")
-    result = {}
-    for event_name, label in (("fixation", FIXATION_LABEL), ("saccade", SACCADE_LABEL)):
-        for channel in ("onset", "offset"):
-            # ctd.load's own `label` param selects the right per-pos_labels cache file directly (fixation vs.
-            # saccade time-diffs were cached separately, matching run_processing.py's 3 full_pipeline calls) -
-            # no further label-level slicing needed on the returned frame.
-            time_diffs = ctd.load(
-                DATASET_NAME, PROCESSED_DATA_DIR, label=label, stimulus_type=STIMULUS_TYPE, channel_type=channel
-            )
-            key = f"{event_name}_{channel}"
-            result[key] = {}
-            for variant, keys in (("old", OLD_KEYS), ("new", NEW_KEYS)):
-                sub = _restrict(time_diffs, keys)
-                try:
-                    stats_, pvals, _, _ = ctd.kruskal_wallis_dunns(sub, [GT1, GT2])
-                except Exception as e:  # noqa: BLE001 - report and continue rather than aborting the whole run
-                    print(f"{key}/{variant}: FAILED ({e})")
+    for label, name in ((EventLabelEnum.FIXATION, "fixation"), (EventLabelEnum.SACCADE, "saccade")):
+        result[name] = {"humans": {h: features(h, label) for h in GT_COLS}, "detectors": {}}
+        for det in DETECTOR_ORDER:
+            arms = {}
+            for arm, keys in KEYS.items():
+                key = next(k for k in keys if rc.canon(k) == det)
+                if key in rc.PUB_ONLY_KEYS and "pub" not in sources:
                     continue
-                print(f"-- {key} / {variant} --")
-                print(pd.concat([stats_, pvals], axis=1, keys=["H", "p"]))
-                result[key][variant] = {"H": stats_, "p": pvals}
-                # hit-rate/RTO/RTD themselves (Table 4's actual printed numbers): each cell of `sub` holds an
-                # array of matched time-differences (onset/offset latency per matched pair) - RTO/RTD are just
-                # that array's mean/std, matching calculate_alignment_metrics()'s own rto/rtd definitions.
-                rto = sub.map(lambda vals: np.nanmean(vals) if len(vals) else np.nan)
-                rtd = sub.map(lambda vals: np.nanstd(vals) if len(vals) else np.nan)
-                result[key][variant]["RTO"] = rto
-                result[key][variant]["RTD"] = rtd
-    for k in ("fixation_onset", "fixation_offset", "saccade_onset", "saccade_offset"):
-        ref_key = f"fig3_{k}_kruskal"
-        if ref_key in PUBLISHED_REFERENCE:
-            print(f"Published reference ({k}): {PUBLISHED_REFERENCE[ref_key]}")
+                arms[arm] = features(key, label)
+            a, b = arms.get("pub"), arms.get("new")
+            if a and b:
+                arms["change"] = {
+                    "n_change_pct": 100.0 * (b["n"] - a["n"]) / a["n"] if a["n"] else float("nan"),
+                    **{f"{feat}_{k}": v for feat in ("duration", "amplitude")
+                       for k, v in _distribution_shift(a[feat], b[feat]).items()},
+                }
+            result[name]["detectors"][det] = arms
     return result
 
 
-def section_fig4_fig5_boundary_sensitivity() -> dict:
-    """ Fig 4 + Appendix G2 (fixation) and Fig 5 + Appendix H2 (saccade): boundary sensitivity (d') Friedman
-    omnibus test at threshold=5. Mirrors fig4-fixation_sensitivity.ipynb / fig5-saccade_sensitivity.ipynb. """
-    print(f"\n=== Fig 4/5 + Appendix G2/H2: boundary sensitivity (d') at threshold={THRESHOLD}, Friedman ===")
-    result = {}
-    for event_name, label in (("fixation", FIXATION_LABEL), ("saccade", SACCADE_LABEL)):
-        sdt = ch_sdt.load(DATASET_NAME, PROCESSED_DATA_DIR, label=label, stimulus_type=STIMULUS_TYPE, channel_type=None)
-        for channel in ("onset", "offset"):
-            key = f"{event_name}_{channel}"
-            result[key] = {}
-            for variant, keys in (("old", OLD_KEYS), ("new", NEW_KEYS)):
-                sub = _restrict(sdt, keys)
-                stats_, pvals, _, _ = ch_sdt.friedman_nemenyi(
-                    sub, channel, THRESHOLD, [GT1, GT2], metrics=peyes.constants.D_PRIME_STR
-                )
-                print(f"-- {key} / {variant} --")
-                print(pd.concat([stats_, pvals], axis=1, keys=["Q", "p"]))
-                result[key][variant] = {"Q": stats_, "p": pvals}
-    print(f"Published reference (fixation onset, RA): {PUBLISHED_REFERENCE['fig4_fixation_onset_friedman_ra']}")
-    print(f"Published reference (fixation offset, RA): {PUBLISHED_REFERENCE['fig4_fixation_offset_friedman_ra']}")
-    print(f"Published reference (saccade onset, RA): {PUBLISHED_REFERENCE['fig5_saccade_onset_friedman_ra']}")
-    print(f"Published reference (saccade offset, RA): {PUBLISHED_REFERENCE['fig5_saccade_offset_friedman_ra']}")
-    return result
+########################################################################################################################
+# Fig. 2 / Appendix D2, Appendix E2 - sample-level Friedman tests
+########################################################################################################################
+
+def section_fig2_appendixD2() -> List[dict]:
+    """ fig2-sample_level_agreement.ipynb cells 3-6. """
+    print("\n=== Fig. 2 / Appendix D2: sample agreement (kappa / MCC / 1-NLD), Friedman ===")
+    frame = CTX.load(sm.load_global_metrics, stimulus_type=STIMULUS_TYPE, metric=None, iteration=1)
+    frame = frame.drop(index=[peyes.constants.ACCURACY_STR, peyes.constants.BALANCED_ACCURACY_STR])
+    measures = {peyes.constants.COHENS_KAPPA_STR: "Cohen's kappa", peyes.constants.MCC_STR: "MCC",
+                peyes.constants.COMPLEMENT_NLD_STR: "1-NLD"}
+    rows = CTX.friedman_rows(
+        CTX.arm_frames(frame), lambda sub: sm.friedman_nemenyi(sub, GT_COLS), lambda sub: sub, measures,
+        "Fig. 2 / Appendix D2", pubref.SAMPLE_AGREEMENT_FRIEDMAN_Q, lambda key, gt: (key, gt),
+        committed_key=lambda key: ("sample_agreement", key),
+        extra=lambda key, gt: {"notebook_exact": pubref.FIG2_NOTEBOOK_OUTPUT.get((key, gt))},
+    )
+    print_omnibus_rows(rows)
+    return rows
 
 
-def section_fig1_event_features() -> dict:
-    """ Fig 1: per-labeler event count/duration/amplitude distributions - summary stats only, not a
-    significance test. Mirrors fig1-detector_feature_comparisons.ipynb (COUNT/DURATION/AMPLITUDE features). """
-    print("\n=== Fig 1: event count/duration/amplitude summary stats ===")
-    output_dir = os.path.join(PROCESSED_DATA_DIR, DATASET_NAME)
-    events = pd.read_pickle(os.path.join(output_dir, f"{peyes.constants.EVENTS_STR}.pkl"))
-    stim_trial_ids = u.get_trials_for_stimulus_type(DATASET_NAME, STIMULUS_TYPE)
-    events = events.loc[:, events.columns.get_level_values(peyes.constants.TRIAL_ID_STR).isin(stim_trial_ids)]
-    events = events.xs(1, level=peyes.constants.ITERATION_STR, axis=1)
-
-    result = {}
-    for key in OLD_KEYS + NEW_KEYS + [GT1, GT2]:
-        try:
-            col = events.xs(key, level=peyes.constants.LABELER_STR, axis=1)
-        except KeyError:
-            continue
-        flat = [e for c in col.columns for e in col[c].dropna()]
-        for lbl_name, lbl_val in (("fixation", 1), ("saccade", 2)):
-            subset = [e for e in flat if e.label.value == lbl_val]
-            result[(key, lbl_name)] = {
-                "n_events": len(subset),
-                "median_duration": float(np.median([e.duration for e in subset])) if subset else np.nan,
-                "median_amplitude": float(np.median([e.amplitude for e in subset])) if subset else np.nan,
-            }
-    for key in OLD_KEYS:
-        for lbl_name in ("fixation", "saccade"):
-            old_v, new_v = result.get((key, lbl_name)), result.get((f"{key}_new", lbl_name))
-            if old_v and new_v:
-                print(f"{key}/{lbl_name}: old={old_v} new={new_v}")
-    return result
+def section_appendixE2() -> List[dict]:
+    """ AppendixE-discriminability_sample_level.ipynb cell 3 + 5 (fixation d'/f1 with iteration=1, saccade without,
+    exactly as in the notebook - equivalent here since only iteration 1 exists). """
+    print("\n=== Appendix E2: sample-level fixation/saccade sensitivity (d' / f1), Friedman ===")
+    fixation = CTX.load(sm.load_sdt, label=FIXATION_LABEL, stimulus_type=STIMULUS_TYPE, metric=None, iteration=1)
+    fixation = fixation.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]].rename(index=lambda i: f"fixation_{i}")
+    saccade = CTX.load(sm.load_sdt, label=SACCADE_LABEL, stimulus_type=STIMULUS_TYPE, metric=None)
+    saccade = saccade.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]].rename(index=lambda i: f"saccade_{i}")
+    measures = {
+        f"fixation_{peyes.constants.D_PRIME_STR}": "Fixation d'", f"fixation_{peyes.constants.F1_STR}": "Fixation f1",
+        f"saccade_{peyes.constants.D_PRIME_STR}": "Saccade d'", f"saccade_{peyes.constants.F1_STR}": "Saccade f1",
+    }
+    rows = CTX.friedman_rows(
+        CTX.arm_frames(pd.concat([fixation, saccade], axis=0)), lambda sub: sm.friedman_nemenyi(sub, GT_COLS),
+        lambda sub: sub, measures, "Appendix E2", pubref.SAMPLE_SENSITIVITY_FRIEDMAN_Q, lambda key, gt: (key, gt),
+        committed_key=lambda key: ("sample_sensitivity", key),
+    )
+    print_omnibus_rows(rows)
+    return rows
 
 
-def section_table3_threshold_coverage() -> dict:
-    """ Table 3: threshold-coverage percentages for RA/MN's own annotated events - only C-1-affected (no
-    detector involved at all, per this session's own earlier confirmation that event-features.ipynb builds
-    events directly from raw annotation labels). Directly reuses event_velocity_impact.py's already-built and
-    already-validated harness (its own sanity check reproduces the notebook's committed number exactly, 0.0
-    difference) rather than reimplementing it. """
-    print("\n=== Table 3: threshold-coverage percentages (RA/MN annotated events) ===")
-    buggy_series = _load_image_events_series(peyes.create_events)
-    fixed_series = _load_image_events_series(create_corrected_events)
-    result = {}
-    for name, thresholds in (
-            ("orig_thresholds", ORIG_THRESHOLDS),
-            ("andersson_extended_thresholds", ANDERSSON_EXTENDED_THRESHOLDS),
-            ("birawo_thresholds", BIRAWO_THRESHOLDS),
-    ):
-        old_pct = _calc_threshold_percentiles(buggy_series, thresholds)
-        new_pct = _calc_threshold_percentiles(fixed_series, thresholds)
-        velocity_cols = [c for c in old_pct.columns if c[0] in ("peak_velocity", "min_velocity")]
-        diff = (new_pct[velocity_cols] - old_pct[velocity_cols]).round(2)
-        print(f"-- {name}: new minus old (percentage points) --")
-        print(diff.to_string())
-        result[name] = {"old": old_pct, "new": new_pct, "diff": diff}
-    return result
+########################################################################################################################
+# Table 4 / Fig. 3 / Appendix F2 - temporal alignment (fig3-temporal_alignment.ipynb)
+########################################################################################################################
+
+def section_table4_fig3_appendixF2() -> dict:
+    print("\n=== Table 4 / Fig. 3 / Appendix F2: temporal alignment, Kruskal-Wallis + hit-rate / RTO / RTD ===")
+    omnibus, cells = [], []
+    for label, event in EVENT_NAMES.items():
+        td = CTX.load(ctd.load, label=label, stimulus_type=STIMULUS_TYPE)
+        csdt = CTX.load(ch_sdt.load, label=label, stimulus_type=STIMULUS_TYPE, channel_type=None)
+        thresholded = rc.threshold_time_diffs(td, MATCHING_THRESHOLD)
+        alignment = rc.alignment_metrics(thresholded, csdt)
+
+        results = {arm: ctd.kruskal_wallis_dunns(sub, GT_COLS, multi_comp=MULTI_COMP)
+                   for arm, sub in CTX.arm_frames(thresholded).items()}
+        for channel in CHANNELS:
+            for gt in GT_COLS:
+                arms = {arm: rc.kruskal_arm_result(h.loc[channel, gt], p.loc[channel, gt], ns.loc[channel, gt])
+                        for arm, (h, p, _, ns) in results.items()}
+                omnibus.append(rc.make_row(
+                    DATASET_NAME, "Table 4 / Fig. 3 / Appendix F2", "Kruskal-Wallis", f"{event}_{channel}",
+                    f"{event.title()} {channel} temporal misalignment", gt, arms,
+                    published=pubref.TEMPORAL_ALIGNMENT_KRUSKAL_H.get((event, channel, gt)),
+                    committed_key=(f"temporal_{event}", channel),
+                ))
+        for channel in CHANNELS:
+            for gt in GT_COLS:
+                other = GT2 if gt == GT1 else GT1
+                for det in DETECTOR_ORDER + [other]:
+                    published = pubref.TABLE4.get(gt, {}).get(det, {}).get((event, channel))
+                    cells.append(CTX.alignment_cell_row("Table 4", event, channel, gt, det, alignment, published))
+    print_omnibus_rows(omnibus)
+    return {"omnibus": omnibus, "cells": cells}
 
 
-def section_fig6_onset_offset_wilcoxon() -> dict:
-    """ Fig 6 + Appendix L3: onset-vs-offset d' Wilcoxon signed-rank, pooled across all (non-human) detectors.
-    Mirrors fig6-onset_offset_comparison.ipynb's exact formula: d_prime_no_humans = d_prime.drop([GT1,GT2],
-    level=PRED_STR); all_diffs = d_prime_no_humans[onset] - d_prime_no_humans[offset]; per-GT Wilcoxon on
-    all_diffs.xs(gt, level=GT_STR), zero_method="pratt" (direct scipy call, not analysis/statistics/'s wrapper -
-    preserved exactly since a different zero_method could itself change the p-value independent of any Phase E
-    fix). Saccade: alternative="greater" (onset easier than offset); fixation: alternative="less" (offset easier). """
-    print("\n=== Fig 6 + Appendix L3: onset-vs-offset d' Wilcoxon signed-rank ===")
-    result = {}
-    for event_name, label, alternative in (("saccade", SACCADE_LABEL, "greater"), ("fixation", FIXATION_LABEL, "less")):
-        metrics = ch_sdt.load(
-            dataset_name=DATASET_NAME, output_dir=PROCESSED_DATA_DIR, label=label,
-            stimulus_type=STIMULUS_TYPE, threshold=THRESHOLD, channel_type=None,
-        )
+########################################################################################################################
+# Fig. 4 / Appendix G2 and Fig. 5 / Appendix H2 - boundary sensitivity (fig4-fixation_sensitivity.ipynb, fig5)
+########################################################################################################################
+
+def section_fig4_fig5() -> List[dict]:
+    print(f"\n=== Fig. 4/5 / Appendix G2/H2: boundary sensitivity (d') at dt<={THRESHOLD}, Friedman ===")
+    rows = []
+    for label, event in EVENT_NAMES.items():
+        csdt = CTX.load(ch_sdt.load, label=label, stimulus_type=STIMULUS_TYPE, channel_type=None)
+        csdt = csdt.drop(index=['P', 'PP', 'N', 'TP'], level=peyes.constants.METRIC_STR)
+        frames = CTX.arm_frames(csdt)
+        item = "Fig. 4 / Appendix G2" if event == "fixation" else "Fig. 5 / Appendix H2"
+        for channel in CHANNELS:
+            rows += CTX.friedman_rows(
+                frames, lambda sub, ch=channel: ch_sdt.friedman_nemenyi(sub, ch, THRESHOLD, GT_COLS),
+                lambda sub, ch=channel: sub.xs((ch, THRESHOLD), level=[peyes.constants.CHANNEL_TYPE_STR,
+                                                                        peyes.constants.THRESHOLD_STR], axis=0),
+                {peyes.constants.D_PRIME_STR: f"{event.title()} {channel} d'"}, item,
+                pubref.BOUNDARY_SENSITIVITY_FRIEDMAN_Q, lambda key, gt, e=event, ch=channel: (e, ch, gt),
+                committed_key=lambda key, e=event, ch=channel: (f"boundary_{e}_{ch}", key),
+                extra=lambda key, gt, e=event, ch=channel: {"event": e, "channel": ch},
+            )
+    print_omnibus_rows(rows)
+    return rows
+
+
+########################################################################################################################
+# Fig. 6 / Appendix L3 - onset vs. offset d' (fig6-onset_offset_comparison.ipynb)
+########################################################################################################################
+
+def section_fig6_appendixL3() -> List[dict]:
+    print("\n=== Fig. 6 / Appendix L3 (Table 32): onset vs. offset d', one-sided Wilcoxon signed-rank ===")
+    rows = []
+    for label, event, alternative in ((SACCADE_LABEL, "saccade", "greater"), (FIXATION_LABEL, "fixation", "less")):
+        metrics = CTX.load(ch_sdt.load, label=label, stimulus_type=STIMULUS_TYPE, threshold=THRESHOLD, channel_type=None)
+        metrics = metrics.drop(index=['P', 'PP', 'N', 'TP'], level=peyes.constants.METRIC_STR)
+        metrics = metrics.droplevel(peyes.constants.THRESHOLD_STR)
         d_prime = metrics.xs(peyes.constants.D_PRIME_STR, level=peyes.constants.METRIC_STR, axis=0, drop_level=True).T
         d_prime.columns.name = None
-        result[event_name] = {}
-        for variant, keys in (("old", OLD_KEYS), ("new", NEW_KEYS)):
-            d_prime_algs = d_prime[d_prime.index.get_level_values(u.PRED_STR).isin(keys)]
-            all_diffs = np.round(
-                d_prime_algs[peyes.constants.ONSET_STR] - d_prime_algs[peyes.constants.OFFSET_STR], decimals=3
-            )
-            result[event_name][variant] = {}
-            for gt in (GT1, GT2):
-                diffs = all_diffs.xs(gt, level=u.GT_STR).dropna()
-                w_stat, p_val = wilcoxon(diffs.values, alternative=alternative, zero_method="pratt")
-                print(f"{event_name}/{variant}/GT={gt}: W={w_stat:.1f} p={p_val:.6f} N={len(diffs)} "
-                      f"mean_diff={diffs.mean():.3f}")
-                result[event_name][variant][gt] = {"W": w_stat, "p": p_val, "N": len(diffs), "mean_diff": diffs.mean()}
-    print(f"Published reference: {PUBLISHED_REFERENCE['fig6_saccade_onset_offset_wilcoxon']}")
-    return result
+        for gt in GT_COLS:
+            arms = {}
+            for arm, keys in KEYS.items():
+                if not set(keys) <= set(d_prime.index.get_level_values(u.PRED_STR)):
+                    continue
+                subset = d_prime[d_prime.index.get_level_values(u.PRED_STR).isin(keys)].xs(gt, level=u.GT_STR)
+                diffs = np.round(subset[peyes.constants.ONSET_STR] - subset[peyes.constants.OFFSET_STR], decimals=3)
+                arms[arm] = rc.wilcoxon_arm_result(
+                    diffs, alternative, subset[peyes.constants.ONSET_STR], subset[peyes.constants.OFFSET_STR]
+                )
+            published = pubref.ONSET_OFFSET_WILCOXON[(DATASET_NAME, event)][gt]
+            rows.append(rc.make_row(
+                DATASET_NAME, "Fig. 6 / Appendix L3", "Wilcoxon signed-rank", f"{event}_onset_vs_offset",
+                f"{event.title()} onset vs. offset d' ({alternative})", gt, arms, published=published[3],
+                published_full=published, event=event, alternative=alternative,
+            ))
+    print_omnibus_rows(rows)
+    return rows
 
+
+########################################################################################################################
 
 def main():
-    output_dir = os.path.join(PROCESSED_DATA_DIR, DATASET_NAME)
-    bundle = {
-        "table2": section_table2_raw_annotation_stats(),
-        "table3": section_table3_threshold_coverage(),
-        "fig1": section_fig1_event_features(),
-        "fig2_appendixD2": section_fig2_sample_agreement(),
-        "appendixE2": section_appendixE_sample_sensitivity(),
-        "fig3_table4_appendixF2": section_fig3_table4_temporal_alignment(),
-        "fig4_fig5_appendixG2H2": section_fig4_fig5_boundary_sensitivity(),
-        "fig6_appendixL3": section_fig6_onset_offset_wilcoxon(),
-    }
-    out_path = os.path.join(output_dir, "report_bundle.pkl")
+    start = time.time()
+    bundle = {"dataset": DATASET_NAME, "arms": KEYS, "stimulus_type": STIMULUS_TYPE}
+    bundle["table2"] = section_table2()
+    bundle["table3"] = section_table3()
+    bundle["fig1"] = section_fig1()
+    omnibus = section_fig2_appendixD2() + section_appendixE2()
+    alignment = section_table4_fig3_appendixF2()
+    omnibus += alignment["omnibus"] + section_fig4_fig5() + section_fig6_appendixL3()
+    bundle["omnibus"] = omnibus
+    bundle["alignment_cells"] = alignment["cells"]
+    bundle["checks"] = CTX.reproduction_checks(omnibus, alignment["cells"], load_committed(DATASET_NAME))
+    print_check_summary(bundle["checks"])
+    out_path = os.path.join(PROCESSED_DATA_DIR, DATASET_NAME, "report_bundle.pkl")
     with open(out_path, "wb") as f:
         pickle.dump(bundle, f)
-    print(f"\nSaved report bundle to {out_path}")
+    print(f"\nSaved report bundle to {out_path} ({time.time() - start:.0f}s)")
 
 
 if __name__ == "__main__":
