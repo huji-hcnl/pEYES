@@ -1,10 +1,16 @@
 """
 Detector config for the merged-fix Lund2013 article reproduction (see docs/CODE_REVIEW.md and this session's own
-Phase E history). Unsuffixed keys ("ivt", "nh", ...) are byte-identical to
-`analysis/_article_results/lund2013/_helpers.py`'s own real `DETECTORS` dict - same classes, same real
-hyperparameters - so the OLD side of every comparison is the actual published pipeline, not a re-implementation
-of it. "_new"-suffixed keys use the merged-corrected suite from `analysis/_phase_e/merged_corrected.py` (all six
-still-deferred Phase E fixes combined), at the same real hyperparameters.
+Phase E history). Three arms are compared, all at the article's real hyperparameters:
+
+    PUB  - the published-equivalent detectors: `ivt/ivvt/engbert/nh/remodnav` exactly as
+           `analysis/_article_results/lund2013/_helpers.py` builds them, plus `idt_pub`/`idvt_pub`
+           (`published_detectors.py`: HEAD's IDT/IDVT minus D-10). HEAD's own IDT/IDVT already include the D-10
+           fix, so they do not literally reproduce the article (250/383k and 127/383k trailing samples differ).
+    HEAD - unsuffixed keys (`ivt`, `idt`, ...): what `peyes.create_detector` builds at HEAD today (D-10 shipped).
+    NEW  - "_new" suffixed keys: the merged-corrected suite from `merged_corrected.py` (all six still-deferred
+           Phase E fixes combined, plus D-10 via the production IDTDetector).
+The PUB arm's five unchanged detectors are the very same columns as HEAD's; only `idt_pub`/`idvt_pub` live in a
+second output directory (`PUB_PROCESSED_DATA_DIR`), run by `lund2013_run_processing_pub.py`.
 
 Requires the floor-pinned venv for the `nh`/`nh_new` steps specifically: `NHDetector` crashes under this shared
 venv's current/latest scipy on 3 of Lund2013's 20 real image-stimulus trials (32, 42, 44) - confirmed directly,
@@ -20,16 +26,19 @@ from analysis._phase_e.merged_corrected import (
     CorrectedEngbertDetector, CorrectedIVTDetector, CorrectedIVVTDetector, CorrectedNHDetector,
     CorrectedREMoDNaVDetector, MergedIDVTDetector,
 )
+from analysis._phase_e.article_reproduction.published_detectors import PublishedIDTDetector, PublishedIDVTDetector
 
 DATASET_NAME = "lund2013"
 STIMULUS_TYPE = peyes.constants.IMAGE_STR
 GT1, GT2 = "RA", "MN"
 MULTI_COMP = "bonferroni"
 ALPHA, MARGINAL_ALPHA = 0.05, 0.075
+NON_500HZ_TRIALS = [33, 34, 39, 44, 54, 58, 63]     # matches analysis/_article_results/lund2013/_helpers.py
 
 _PHASE_E_STR = "phase_e"
 _REPRO_STR = "merged_article_reproduction"
 PROCESSED_DATA_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, _REPRO_STR)
+PUB_PROCESSED_DATA_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, f"{_REPRO_STR}_pub")
 FIGURES_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, _REPRO_STR, DATASET_NAME, "figures")
 os.makedirs(FIGURES_DIR, exist_ok=True)
 
@@ -40,7 +49,7 @@ _default_detector_params = dict(missing_value=np.nan, min_event_duration=4, pad_
 _default_detector_params_raw = dict(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
 
 DETECTORS = {
-    # OLD - byte-identical to the real, published article pipeline.
+    # HEAD - what peyes.create_detector builds today (identical to the article except IDT/IDVT, see PUB_DETECTORS).
     "ivt": peyes.create_detector(algorithm="ivt", saccade_velocity_threshold=45, **_default_detector_params),
     "ivvt": peyes.create_detector(
         algorithm="ivvt", saccade_velocity_threshold=45, smooth_pursuit_velocity_threshold=26,
@@ -66,5 +75,14 @@ DETECTORS = {
 for key, detector in DETECTORS.items():
     detector.name = key
 
-OLD_KEYS = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-NEW_KEYS = [f"{k}_new" for k in OLD_KEYS]
+# PUB arm: only the two detectors whose HEAD implementation differs from the article's (D-10).
+PUB_DETECTORS = {
+    "idt_pub": PublishedIDTDetector(dispersion_threshold=2.7, **_default_detector_params_raw),
+    "idvt_pub": PublishedIDVTDetector(dispersion_threshold=2.7, **_default_detector_params_raw),
+}
+for key, detector in PUB_DETECTORS.items():
+    detector.name = key
+
+HEAD_KEYS = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
+PUB_KEYS = ["ivt", "ivvt", "idt_pub", "idvt_pub", "engbert", "nh", "remodnav"]
+NEW_KEYS = [f"{k}_new" for k in HEAD_KEYS]

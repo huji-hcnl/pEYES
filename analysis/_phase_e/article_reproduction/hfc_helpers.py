@@ -1,7 +1,7 @@
 """
 Detector config for the merged-fix HFC-image article reproduction - see lund2013_helpers.py's module docstring
-for the general approach (unsuffixed = byte-identical to the real, published pipeline; "_new" suffix = all six
-still-deferred Phase E fixes merged). Mirrors `analysis/_article_results/hfc/_helpers.py` exactly, including its
+for the general approach (PUB = published-equivalent, HEAD = unsuffixed keys as built today, D-10 included;
+"_new" suffix = all six still-deferred Phase E fixes merged). Mirrors `analysis/_article_results/hfc/_helpers.py` exactly, including its
 own smaller `MATCHING_SCHEMES` subset (not the generic ~26-scheme default) - HFC was never processed at all
 before this session; the raw dataset now lives at `<PEYES_ANALYSIS_BASE_DIR>/datasets/HFC.pkl`.
 
@@ -25,6 +25,7 @@ from analysis._phase_e.merged_corrected import (
     CorrectedEngbertDetector, CorrectedIVTDetector, CorrectedIVVTDetector, CorrectedNHDetector,
     CorrectedREMoDNaVDetector, MergedIDVTDetector,
 )
+from analysis._phase_e.article_reproduction.published_detectors import PublishedIDTDetector, PublishedIDVTDetector
 
 DATASET_NAME = "hfc"
 STIMULUS_TYPE = "free_viewing"
@@ -35,6 +36,7 @@ ALPHA, MARGINAL_ALPHA = 0.05, 0.075
 _PHASE_E_STR = "phase_e"
 _REPRO_STR = "merged_article_reproduction"
 PROCESSED_DATA_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, _REPRO_STR)
+PUB_PROCESSED_DATA_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, f"{_REPRO_STR}_pub")
 FIGURES_DIR = os.path.join(u.OUTPUT_DIR, _PHASE_E_STR, _REPRO_STR, DATASET_NAME, "figures")
 os.makedirs(FIGURES_DIR, exist_ok=True)
 
@@ -43,7 +45,7 @@ _default_detector_params = dict(missing_value=np.nan, min_event_duration=4, pad_
 _default_detector_params_raw = dict(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
 
 DETECTORS = {
-    # OLD - byte-identical to the real, published article pipeline.
+    # HEAD - what peyes.create_detector builds today (identical to the article except IDT/IDVT, see PUB_DETECTORS).
     "ivt": peyes.create_detector(algorithm="ivt", saccade_velocity_threshold=45, **_default_detector_params),
     "ivvt": peyes.create_detector(
         algorithm="ivvt", saccade_velocity_threshold=45, smooth_pursuit_velocity_threshold=26,
@@ -69,8 +71,16 @@ DETECTORS = {
 for key, detector in DETECTORS.items():
     detector.name = key
 
-OLD_KEYS = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-NEW_KEYS = [f"{k}_new" for k in OLD_KEYS]
+PUB_DETECTORS = {
+    "idt_pub": PublishedIDTDetector(dispersion_threshold=2.7, **_default_detector_params_raw),
+    "idvt_pub": PublishedIDVTDetector(dispersion_threshold=2.7, **_default_detector_params_raw),
+}
+for key, detector in PUB_DETECTORS.items():
+    detector.name = key
+
+HEAD_KEYS = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
+PUB_KEYS = ["ivt", "ivvt", "idt_pub", "idvt_pub", "engbert", "nh", "remodnav"]
+NEW_KEYS = [f"{k}_new" for k in HEAD_KEYS]
 
 _MATCH_BY_STR = "match_by"
 MATCHING_SCHEMES = {
