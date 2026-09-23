@@ -89,8 +89,8 @@ class DatasetContext:
         values = cell["arms"][arm]
         bad = []
         for metric in ALIGNMENT_METRICS:
-            ref = committed["alignment"].get(
-                (cell["gt"], cell["channel"], cell["event"], self.arm_name(cell["detector"], arm), metric))
+            # the notebooks' outputs name detectors canonically ("idt"), whichever arm's column produced the values
+            ref = committed["alignment"].get((cell["gt"], cell["channel"], cell["event"], cell["detector"], metric))
             if ref is not None and not matches_exact(values[metric], ref):
                 bad.append(metric)
         return bad
@@ -137,8 +137,8 @@ class DatasetContext:
             if pub is None:
                 continue
             has_ref = any(
-                (cell["gt"], cell["channel"], cell["event"], self.arm_name(cell["detector"], "pub"), m)
-                in committed["alignment"] for m in ALIGNMENT_METRICS)
+                (cell["gt"], cell["channel"], cell["event"], cell["detector"], m) in committed["alignment"]
+                for m in ALIGNMENT_METRICS)
             record = {"dataset": self.dataset, "item": cell["item"],
                       "measure": f"{cell['detector']} {cell['event']} {cell['channel']}", "gt": cell["gt"],
                       "kind": "alignment", "printed": cell["published"], "exact": None,
