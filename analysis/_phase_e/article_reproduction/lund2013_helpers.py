@@ -1,16 +1,17 @@
 """
 Detector config for the merged-fix Lund2013 article reproduction (see docs/CODE_REVIEW.md and this session's own
-Phase E history). Three arms are compared, all at the article's real hyperparameters:
+Phase E history). Two arms are compared, both at the article's real hyperparameters:
 
-    PUB  - the published-equivalent detectors: `ivt/ivvt/engbert/nh/remodnav` exactly as
-           `analysis/_article_results/lund2013/_helpers.py` builds them, plus `idt_pub`/`idvt_pub`
-           (`published_detectors.py`: HEAD's IDT/IDVT minus D-10). HEAD's own IDT/IDVT already include the D-10
-           fix, so they do not literally reproduce the article (250/383k and 127/383k trailing samples differ).
-    HEAD - unsuffixed keys (`ivt`, `idt`, ...): what `peyes.create_detector` builds at HEAD today (D-10 shipped).
-    NEW  - "_new" suffixed keys: the merged-corrected suite from `merged_corrected.py` (all six still-deferred
-           Phase E fixes combined, plus D-10 via the production IDTDetector).
-The PUB arm's five unchanged detectors are the very same columns as HEAD's; only `idt_pub`/`idvt_pub` live in a
-second output directory (`PUB_PROCESSED_DATA_DIR`), run by `lund2013_run_processing_pub.py`.
+    PUB - the published-equivalent detectors: `ivt/ivvt/engbert/nh/remodnav` exactly as
+          `analysis/_article_results/lund2013/_helpers.py` builds them, plus `idt_pub`/`idvt_pub`
+          (`published_detectors.py`: HEAD's IDT/IDVT minus D-10). HEAD's own IDT/IDVT already include the D-10
+          fix, so they do not literally reproduce the article (250/383k and 127/383k trailing samples differ).
+    NEW - "_new" suffixed keys: the merged-corrected suite from `merged_corrected.py` (all six still-deferred
+          Phase E fixes combined, plus D-10 via the production IDTDetector).
+The unsuffixed keys (`ivt`, `idt`, ...) are what `peyes.create_detector` builds at HEAD today. Only the five
+detectors HEAD leaves identical to the article serve as PUB columns; HEAD's own `idt`/`idvt` are processed too but
+never compared. `idt_pub`/`idvt_pub` live in a second output directory (`PUB_PROCESSED_DATA_DIR`), run by
+`lund2013_run_processing_pub.py`.
 
 Requires the floor-pinned venv for the `nh`/`nh_new` steps specifically: `NHDetector` crashes under this shared
 venv's current/latest scipy on 3 of Lund2013's 20 real image-stimulus trials (32, 42, 44) - confirmed directly,

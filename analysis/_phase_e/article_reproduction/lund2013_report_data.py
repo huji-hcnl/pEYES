@@ -1,8 +1,9 @@
 """
-Extracts every in-scope Lund2013 result (Table 2, Table 3, Fig. 1-6 and Appendices D2/E2/F2/G2/H2/L3; omnibus tests
-only - no pairwise post-hoc cells) for the three detector arms (see lund2013_helpers.py: PUB = published-equivalent,
-HEAD = as shipped today, NEW = all still-deferred Phase E fixes merged) and compares them. Each section mirrors the
-article's own notebook cell for cell (named in its docstring), reusing `analysis/statistics/` unchanged.
+Extracts every in-scope Lund2013 result (Table 2, Table 3, Fig. 1-6 and Appendices D2/E2/F2/G2/H2/L3) for the two
+detector arms (see lund2013_helpers.py: PUB = published-equivalent, NEW = all still-deferred Phase E fixes merged) and
+compares them. Each section mirrors the article's own notebook cell for cell (named in its docstring), reusing
+`analysis/statistics/` unchanged. Every Friedman and Kruskal-Wallis row also keeps the post-hoc p-value matrices behind
+it (and, for Friedman, the per-recording score matrix); posthoc.py turns those into the pairwise analysis.
 
 Prerequisites: lund2013_run_processing.py and lund2013_run_processing_pub.py ran under the floor-pinned venv.
 This script only *reads* those caches, and must run under an environment whose scipy accepts `nan_policy` in
@@ -39,13 +40,13 @@ from analysis._phase_e.article_reproduction.report_context import (
 )
 from analysis._phase_e.article_reproduction.lund2013_helpers import (
     DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
-    PUB_KEYS, HEAD_KEYS, NEW_KEYS,
+    PUB_KEYS, NEW_KEYS,
 )
 
 warnings.filterwarnings("ignore")
 
 GT_COLS = [GT1, GT2]
-KEYS = {"pub": PUB_KEYS, "head": HEAD_KEYS, "new": NEW_KEYS}
+KEYS = {"pub": PUB_KEYS, "new": NEW_KEYS}
 CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, GT_COLS, KEYS, MULTI_COMP)
 FIXATION_LABEL, SACCADE_LABEL = 1, 2
 THRESHOLD = 5           # samples; the article's dt<=5 convention for boundary sensitivity
@@ -355,8 +356,9 @@ def section_table4_fig3_appendixF2() -> dict:
                    for arm, sub in CTX.arm_frames(thresholded).items()}
         for channel in CHANNELS:
             for gt in GT_COLS:
-                arms = {arm: rc.kruskal_arm_result(h.loc[channel, gt], p.loc[channel, gt], ns.loc[channel, gt])
-                        for arm, (h, p, _, ns) in results.items()}
+                arms = {arm: rc.kruskal_arm_result(h.loc[channel, gt], p.loc[channel, gt], ns.loc[channel, gt],
+                                                   dunns.loc[channel, gt])
+                        for arm, (h, p, dunns, ns) in results.items()}
                 omnibus.append(rc.make_row(
                     DATASET_NAME, "Table 4 / Fig. 3 / Appendix F2", "Kruskal-Wallis", f"{event}_{channel}",
                     f"{event.title()} {channel} temporal misalignment", gt, arms,

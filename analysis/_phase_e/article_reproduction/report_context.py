@@ -67,7 +67,8 @@ class DatasetContext:
                     if key not in q.index:
                         continue
                     matrix = rc.metric_matrix(single_level(sub), gt, key, self.gt_cols)
-                    arms[arm] = rc.friedman_arm_result(matrix, q.loc[key, gt], p.loc[key, gt])
+                    arms[arm] = rc.friedman_arm_result(matrix, q.loc[key, gt], p.loc[key, gt],
+                                                       results[arm][2].loc[key, gt])
                 rows.append(rc.make_row(
                     self.dataset, item, "Friedman", key, label, gt, arms, published=published.get(published_key(key, gt)),
                     committed_key=committed_key(key), **extra(key, gt),
@@ -133,7 +134,7 @@ class DatasetContext:
                     record["note"] = f"committed {ref[0]:.6f} vs computed {pub['stat']:.6f} ({pub['stat'] - ref[0]:+.2e})"
             checks.append(record)
         for cell in cells:
-            pub, head = cell["arms"].get("pub"), cell["arms"].get("head")
+            pub = cell["arms"].get("pub")
             if pub is None:
                 continue
             has_ref = any(
@@ -143,7 +144,7 @@ class DatasetContext:
                       "measure": f"{cell['detector']} {cell['event']} {cell['channel']}", "gt": cell["gt"],
                       "kind": "alignment", "printed": cell["published"], "exact": None,
                       "computed": (round(100 * pub["hit_rate"], 1), round(pub["RTO"], 1), round(pub["RTD"], 1)),
-                      "printed_ok": None, "exact_ok": None, "head_exact_ok": None, "note": ""}
+                      "printed_ok": None, "exact_ok": None, "note": ""}
             if cell["published"] is not None:
                 hit, rto, rtd = cell["published"]
                 computed_rto = abs(round(pub["RTO"], 1)) if self.printed_rto_is_absolute else round(pub["RTO"], 1)
@@ -153,8 +154,6 @@ class DatasetContext:
                 bad = self._alignment_deviations(cell, "pub", committed)
                 record["exact_ok"] = not bad
                 record["note"] = ("differs from committed in: " + ", ".join(bad)) if bad else ""
-                if head:
-                    record["head_exact_ok"] = not self._alignment_deviations(cell, "head", committed)
             checks.append(record)
         return checks
 

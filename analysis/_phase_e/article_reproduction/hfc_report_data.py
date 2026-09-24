@@ -1,9 +1,10 @@
 """
 Extracts every in-scope HFC-image result (Appendices I2/J1/K3/L, plus the annotation statistics quoted in the
-results text; omnibus tests only, fixation-only - HFC has no saccade ground truth) for the same three detector arms as
-lund2013_report_data.py (PUB = published-equivalent, HEAD = as shipped today, NEW = all still-deferred Phase E fixes
-merged), through the same `DatasetContext` code paths. Each section names the HFC notebook it mirrors. HFC has no
-Table 3 / Fig. 1 equivalents (no such notebook exists under `analysis/_article_results/hfc/`).
+results text; fixation-only - HFC has no saccade ground truth) for the same two detector arms as
+lund2013_report_data.py (PUB = published-equivalent, NEW = all still-deferred Phase E fixes merged), through the same
+`DatasetContext` code paths, including the post-hoc p-value matrices that posthoc.py analyzes. Each section names the
+HFC notebook it mirrors. HFC has no Table 3 / Fig. 1 equivalents (no such notebook exists under
+`analysis/_article_results/hfc/`).
 
 Prerequisites, environment and run instructions: as lund2013_report_data.py (run after hfc_run_processing.py and
 hfc_run_processing_pub.py).
@@ -33,13 +34,13 @@ from analysis._phase_e.article_reproduction.report_context import (
 )
 from analysis._phase_e.article_reproduction.hfc_helpers import (
     DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
-    PUB_KEYS, HEAD_KEYS, NEW_KEYS,
+    PUB_KEYS, NEW_KEYS,
 )
 
 warnings.filterwarnings("ignore")
 
 GT_COLS = [GT1, GT2]
-KEYS = {"pub": PUB_KEYS, "head": HEAD_KEYS, "new": NEW_KEYS}
+KEYS = {"pub": PUB_KEYS, "new": NEW_KEYS}
 CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, GT_COLS, KEYS, MULTI_COMP,
                      printed_rto_is_absolute=True)
 FIXATION_LABEL = 1
@@ -144,8 +145,9 @@ def section_appendixJ1() -> dict:
                for arm, sub in CTX.arm_frames(kept).items()}
     for channel in CHANNELS:
         for gt in GT_COLS:
-            arms = {arm: rc.kruskal_arm_result(h.loc[channel, gt], p.loc[channel, gt], ns.loc[channel, gt])
-                    for arm, (h, p, _, ns) in results.items()}
+            arms = {arm: rc.kruskal_arm_result(h.loc[channel, gt], p.loc[channel, gt], ns.loc[channel, gt],
+                                               dunns.loc[channel, gt])
+                    for arm, (h, p, dunns, ns) in results.items()}
             omnibus.append(rc.make_row(
                 DATASET_NAME, "Appendix J1 (Table 28)", "Kruskal-Wallis", f"fixation_{channel}",
                 f"Fixation {channel} temporal misalignment", gt, arms, published=None,

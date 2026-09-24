@@ -1,7 +1,8 @@
 """
 Detector config for the merged-fix HFC-image article reproduction - see lund2013_helpers.py's module docstring
-for the general approach (PUB = published-equivalent, HEAD = unsuffixed keys as built today, D-10 included;
-"_new" suffix = all six still-deferred Phase E fixes merged). Mirrors `analysis/_article_results/hfc/_helpers.py` exactly, including its
+for the general approach (two arms: PUB = published-equivalent, "_new" suffix = all six still-deferred Phase E
+fixes merged; the unsuffixed keys are what `peyes.create_detector` builds today, D-10 included, and only their five
+unchanged detectors serve as PUB columns). Mirrors `analysis/_article_results/hfc/_helpers.py` exactly, including its
 own smaller `MATCHING_SCHEMES` subset (not the generic ~26-scheme default) - HFC was never processed at all
 before this session; the raw dataset now lives at `<PEYES_ANALYSIS_BASE_DIR>/datasets/HFC.pkl`.
 

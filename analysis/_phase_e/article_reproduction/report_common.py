@@ -3,8 +3,8 @@ Machinery shared by lund2013_report_data.py and hfc_report_data.py: three detect
 article's own `analysis/statistics/` functions, effect sizes with Cohen's benchmark categories, and the flip /
 category-shift / sign-change flags the HTML report summarizes.
 
-Arms (see lund2013_helpers.py): "pub" = published-equivalent (the article), "head" = what `peyes` builds today
-(D-10 shipped), "new" = all still-deferred Phase E fixes merged. Flags are always computed pub -> new.
+Arms (see lund2013_helpers.py): "pub" = published-equivalent (the article), "new" = all still-deferred Phase E
+fixes merged (the corrected code). Flags are computed pub -> new.
 
 Effect sizes (one per test family, each with the benchmark set the report cites):
     Friedman         Kendall's W = Q / (N (k - 1))       benchmarks 0.1 / 0.3 / 0.5  (N complete blocks, k groups)
@@ -17,13 +17,14 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+import scikit_posthocs as sp
 import scipy.stats as st
 
 import peyes
 import analysis.utils as u
 
 ALPHA, MARGINAL_ALPHA = 0.05, 0.075
-ARMS = ("pub", "head", "new")
+ARMS = ("pub", "new")
 PUB_ONLY_KEYS = ("idt_pub", "idvt_pub")     # the only PUB-arm columns that live in the second output directory
 
 _THRESHOLDS = {
@@ -114,21 +115,37 @@ def metric_matrix(sub: pd.DataFrame, gt: str, metric: str, gt_cols: Sequence[str
 # test families
 ########################################################################################################################
 
-def friedman_arm_result(matrix: pd.DataFrame, q: float, p: float) -> dict:
-    """ Kendall's W and mean ranks from the same trials x detectors matrix the article's Friedman test ran on. """
+def canon_frame(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """ A detector-by-detector frame relabeled with canonical detector names (arm suffixes dropped). """
+    return None if df is None else df.rename(index=canon, columns=canon)
+
+
+def friedman_arm_result(matrix: pd.DataFrame, q: float, p: float, article_posthoc: Optional[pd.DataFrame] = None) -> dict:
+    """ Kendall's W and mean ranks from the same trials x detectors matrix the article's Friedman test ran on, plus that
+    matrix itself (complete recordings only, canonical detector names) and two post-hoc p-value matrices: the article's own
+    (scikit_posthocs.posthoc_nemenyi, which treats the detectors as independent groups) and the block-aware Nemenyi
+    test for Friedman designs (posthoc_nemenyi_friedman, within-recording ranks - the test the article's text describes). """
     complete = matrix.dropna()
     n_blocks, k = len(complete), matrix.shape[1]
     q_check = st.friedmanchisquare(*[complete[c].values for c in complete.columns]).statistic if n_blocks > 1 else np.nan
     w = q / (n_blocks * (k - 1)) if n_blocks > 0 and k > 1 else float("nan")
+    values = complete.copy()
+    values.columns = [canon(c) for c in values.columns]
+    block_aware = None
+    if n_blocks > 1:
+        # .to_numpy(): constructing a DataFrame from a labelled DataFrame would re-align (all NaN), not relabel
+        block_aware = pd.DataFrame(
+            sp.posthoc_nemenyi_friedman(values.values).to_numpy(), index=values.columns, columns=values.columns)
     return {
         "stat": float(q), "p": float(p), "n": int(n_blocks), "k": int(k),
         "effect": float(w), "effect_kind": "W", "category": effect_category(w, "W"),
-        "mean_ranks": complete.rank(axis=1).mean().to_dict() if n_blocks else {},
+        "mean_ranks": values.rank(axis=1).mean().to_dict() if n_blocks else {},
         "matches_recomputation": bool(np.isclose(q, q_check, rtol=1e-9)) if np.isfinite(q_check) else None,
+        "matrix": values, "posthoc_article": canon_frame(article_posthoc), "posthoc_block": block_aware,
     }
 
 
-def kruskal_arm_result(h: float, p: float, ns: pd.Series) -> dict:
+def kruskal_arm_result(h: float, p: float, ns: pd.Series, article_posthoc: Optional[pd.DataFrame] = None) -> dict:
     """ eta^2_H = (H - k + 1) / (n - k) from the per-detector observation counts the article's test ran on. """
     n = int(ns.sum())
     k = int((ns > 0).sum())
@@ -136,7 +153,7 @@ def kruskal_arm_result(h: float, p: float, ns: pd.Series) -> dict:
     return {
         "stat": float(h), "p": float(p), "n": n, "k": k,
         "effect": float(eta2), "effect_kind": "eta2", "category": effect_category(eta2, "eta2"),
-        "group_sizes": ns.to_dict(),
+        "group_sizes": ns.to_dict(), "posthoc_article": canon_frame(article_posthoc),
     }
 
 
