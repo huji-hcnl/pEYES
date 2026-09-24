@@ -11,6 +11,7 @@ import pandas as pd
 
 import analysis.utils as u
 from analysis._phase_e.article_reproduction import report_common as rc
+from analysis._phase_e.posthoc_corrected import block_aware_friedman_posthoc
 from analysis._phase_e.article_reproduction.committed_reference import matches_exact
 
 ALIGNMENT_METRICS = ["num_gt", "num_pred", "num_matches", "hit_rate", "ppv", "f1", "RTO", "RTD"]
@@ -58,6 +59,11 @@ class DatasetContext:
         with a single-level metric index (what `_statistical_analysis` sees), from which Kendall's W / mean ranks
         are computed on the very same trials x detectors matrix. """
         results = {arm: runner(sub) for arm, sub in frames.items()}
+        with block_aware_friedman_posthoc():
+            block_results = {arm: runner(sub) for arm, sub in frames.items()}
+        for arm in frames:
+            pd.testing.assert_frame_equal(block_results[arm][0], results[arm][0])      # same Friedman statistics
+            pd.testing.assert_frame_equal(block_results[arm][1], results[arm][1])      # same Friedman p-values
         rows = []
         for key, label in measures.items():
             for gt in self.gt_cols:
@@ -68,7 +74,7 @@ class DatasetContext:
                         continue
                     matrix = rc.metric_matrix(single_level(sub), gt, key, self.gt_cols)
                     arms[arm] = rc.friedman_arm_result(matrix, q.loc[key, gt], p.loc[key, gt],
-                                                       results[arm][2].loc[key, gt])
+                                                       results[arm][2].loc[key, gt], block_results[arm][2].loc[key, gt])
                 rows.append(rc.make_row(
                     self.dataset, item, "Friedman", key, label, gt, arms, published=published.get(published_key(key, gt)),
                     committed_key=committed_key(key), **extra(key, gt),

@@ -1,5 +1,5 @@
 """
-Machinery shared by lund2013_report_data.py and hfc_report_data.py: three detector "arms" compared through the
+Machinery shared by lund2013_report_data.py and hfc_report_data.py: two detector "arms" compared through the
 article's own `analysis/statistics/` functions, effect sizes with Cohen's benchmark categories, and the flip /
 category-shift / sign-change flags the HTML report summarizes.
 
@@ -120,28 +120,49 @@ def canon_frame(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
     return None if df is None else df.rename(index=canon, columns=canon)
 
 
-def friedman_arm_result(matrix: pd.DataFrame, q: float, p: float, article_posthoc: Optional[pd.DataFrame] = None) -> dict:
+def pooled_mean_ranks(matrix: pd.DataFrame) -> Dict[str, float]:
+    """ Mean rank of each detector when every value of every detector is ranked jointly (ties averaged), NaN left out:
+    what `scikit_posthocs.posthoc_nemenyi`, which treats the detectors as independent groups, compares. The block-aware
+    test instead ranks the detectors within each recording. """
+    values = matrix.to_numpy(dtype=float)
+    present = ~np.isnan(values)
+    ranks = np.full(values.shape, np.nan)
+    ranks[present] = st.rankdata(values[present], method="average")
+    return {canon(c): float(m) for c, m in zip(matrix.columns, np.nanmean(ranks, axis=0))}
+
+
+def friedman_arm_result(matrix: pd.DataFrame, q: float, p: float, article_posthoc: Optional[pd.DataFrame] = None,
+                        block_posthoc: Optional[pd.DataFrame] = None) -> dict:
     """ Kendall's W and mean ranks from the same trials x detectors matrix the article's Friedman test ran on, plus that
     matrix itself (complete recordings only, canonical detector names) and two post-hoc p-value matrices: the article's own
     (scikit_posthocs.posthoc_nemenyi, which treats the detectors as independent groups) and the block-aware Nemenyi
-    test for Friedman designs (posthoc_nemenyi_friedman, within-recording ranks - the test the article's text describes). """
+    test for Friedman designs (posthoc_nemenyi_friedman, within-recording ranks - the test the article's text describes).
+    `pooled_ranks` are the mean ranks behind the first of these two (all values ranked jointly, incomplete recordings
+    included, as the article's call sees them). `block_posthoc` is the block-aware matrix the article's own statistics
+    machinery returns when run with the replacement post-hoc test (posthoc_corrected.py); it is checked against a direct
+    call of `posthoc_nemenyi_friedman` on the complete recordings (`block_check`, the largest absolute difference). """
     complete = matrix.dropna()
     n_blocks, k = len(complete), matrix.shape[1]
     q_check = st.friedmanchisquare(*[complete[c].values for c in complete.columns]).statistic if n_blocks > 1 else np.nan
     w = q / (n_blocks * (k - 1)) if n_blocks > 0 and k > 1 else float("nan")
     values = complete.copy()
     values.columns = [canon(c) for c in values.columns]
-    block_aware = None
+    direct = None
     if n_blocks > 1:
         # .to_numpy(): constructing a DataFrame from a labelled DataFrame would re-align (all NaN), not relabel
-        block_aware = pd.DataFrame(
+        direct = pd.DataFrame(
             sp.posthoc_nemenyi_friedman(values.values).to_numpy(), index=values.columns, columns=values.columns)
+    block_aware = canon_frame(block_posthoc) if block_posthoc is not None else direct
+    block_check = (float(np.abs(block_aware.loc[direct.index, direct.columns].to_numpy() - direct.to_numpy()).max())
+                   if block_aware is not None and direct is not None else float("nan"))
     return {
         "stat": float(q), "p": float(p), "n": int(n_blocks), "k": int(k),
         "effect": float(w), "effect_kind": "W", "category": effect_category(w, "W"),
         "mean_ranks": values.rank(axis=1).mean().to_dict() if n_blocks else {},
         "matches_recomputation": bool(np.isclose(q, q_check, rtol=1e-9)) if np.isfinite(q_check) else None,
         "matrix": values, "posthoc_article": canon_frame(article_posthoc), "posthoc_block": block_aware,
+        "block_check": block_check, "pooled_ranks": pooled_mean_ranks(matrix), "n_incomplete": int(len(matrix) - n_blocks),
+        "group_sizes": {canon(c): int(n) for c, n in matrix.notna().sum().items()},
     }
 
 
