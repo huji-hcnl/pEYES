@@ -13,7 +13,7 @@ Effect sizes (one per test family, each with the benchmark set the report cites)
     proportions      Cohen's h between two rates         benchmarks 0.2 / 0.5 / 0.8
     means            Cohen's d, pooled SD                benchmarks 0.2 / 0.5 / 0.8
 """
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd

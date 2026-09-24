@@ -4,7 +4,7 @@ lund2013_report_data.py and hfc_report_data.py run the identical code paths (onl
 and the published values it is checked against, differ).
 """
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Sequence
 
 import numpy as np
 import pandas as pd
