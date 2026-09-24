@@ -1,12 +1,14 @@
 """
-Static pieces of the HTML report (build_report.py): the stylesheet and the small HTML/SVG helpers. Kept apart from
-the report's content so build_report.py reads as the report itself. All colors are theme tokens (light on bare
+Static pieces of the HTML report (build_report.py, report_posthoc.py): the stylesheet, the small HTML/SVG helpers and
+the shared display labels. Kept apart from the report's content so build_report.py reads as the report itself. All colors are theme tokens (light on bare
 :root, dark redefined for both the OS preference and an explicit data-theme), so charts and chips follow the theme.
 """
 import html
-from typing import Dict, List, Optional, Sequence
+from typing import List, Optional, Sequence
 
 import numpy as np
+
+from analysis._phase_e.article_reproduction import report_common as rc
 
 FONTS_LINK = (
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500'
@@ -17,7 +19,7 @@ CSS = """
 :root{
   --bg:#F3F5F8; --surface:#FFFFFF; --sunken:#EEF1F5; --ink:#17202E; --muted:#546074; --faint:#66738A;
   --rule:#D8DEE6; --rule-soft:#E7EBF0;
-  --pub:#2A5A8C; --head:#7B8899; --new:#C55E17;
+  --pub:#2A5A8C; --new:#C55E17;
   --ok:#23744F; --ok-bg:#DFF1E7; --warn:#8F6209; --warn-bg:#F7EBCB; --bad:#A63528; --bad-bg:#F5DEDA;
   --info:#2A5A8C; --info-bg:#E2EBF5; --neutral-bg:#E9EDF2;
   --serif:"Source Serif 4", Georgia, "Times New Roman", serif;
@@ -29,7 +31,7 @@ CSS = """
     color-scheme:dark;
     --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#8593A6;
     --rule:#2A3646; --rule-soft:#212B39;
-    --pub:#78AEE3; --head:#8794A5; --new:#F09452;
+    --pub:#78AEE3; --new:#F09452;
     --ok:#5CC08F; --ok-bg:#16332A; --warn:#E3B653; --warn-bg:#382D14; --bad:#F08578; --bad-bg:#3B1E1B;
     --info:#78AEE3; --info-bg:#182B41; --neutral-bg:#1F2937;
   }
@@ -38,7 +40,7 @@ CSS = """
   color-scheme:dark;
   --bg:#0D131B; --surface:#141C27; --sunken:#1A2331; --ink:#E5EAF2; --muted:#9BA8BA; --faint:#8593A6;
   --rule:#2A3646; --rule-soft:#212B39;
-  --pub:#78AEE3; --head:#8794A5; --new:#F09452;
+  --pub:#78AEE3; --new:#F09452;
   --ok:#5CC08F; --ok-bg:#16332A; --warn:#E3B653; --warn-bg:#382D14; --bad:#F08578; --bad-bg:#3B1E1B;
   --info:#78AEE3; --info-bg:#182B41; --neutral-bg:#1F2937;
 }
@@ -87,11 +89,12 @@ td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-
 td.c,th.c{text-align:center}
 td small,.sub{display:block;font:400 11px/1.3 var(--sans);color:var(--faint);white-space:nowrap}
 td.n small{font-family:var(--mono)}
+table.wrap td small{white-space:normal}
 td .gt{font:500 11px/1 var(--mono);color:var(--muted);border:1px solid var(--rule);border-radius:3px;padding:1px 4px}
 tr.sep td{border-top:1px solid var(--rule)}
 tr.human td{color:var(--muted)}
-.pub{color:var(--pub)} .head{color:var(--head)} .new{color:var(--new)}
-td.n .pub,td.n .new,td.n .head{font-weight:500}
+.pub{color:var(--pub)} .new{color:var(--new)}
+td.n .pub,td.n .new{font-weight:500}
 .arrow{color:var(--faint);padding:0 3px}
 .chip{display:inline-block;font:500 10.5px/1 var(--sans);letter-spacing:.03em;padding:3px 6px;border-radius:3px;background:var(--neutral-bg);color:var(--muted);white-space:nowrap}
 .chip.ok{background:var(--ok-bg);color:var(--ok)}
@@ -100,7 +103,7 @@ td.n .pub,td.n .new,td.n .head{font-weight:500}
 .chip.info{background:var(--info-bg);color:var(--info)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:12px;color:var(--muted);margin:8px 0}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
-.legend i.pub{background:var(--pub)}.legend i.head{border:1.5px solid var(--head)}.legend i.new{background:var(--new)}
+.legend i.pub{background:var(--pub)}.legend i.new{background:var(--new)}
 .chartwrap{overflow-x:auto;max-width:820px;margin:10px 0}
 svg.chart{display:block;width:100%;min-width:680px;height:auto}
 svg.chart text{font:400 11px var(--sans);fill:var(--muted)}
@@ -110,7 +113,7 @@ svg.chart .grid{stroke:var(--rule-soft);stroke-width:1}
 svg.chart .bench{stroke:var(--rule);stroke-width:1;stroke-dasharray:3 3}
 svg.chart .rowline{stroke:var(--rule-soft);stroke-width:1}
 svg.chart .link{stroke:var(--faint);stroke-width:1.5}
-svg.chart .d-pub{fill:var(--pub)} svg.chart .d-new{fill:var(--new)} svg.chart .d-head{fill:var(--surface);stroke:var(--head);stroke-width:1.5}
+svg.chart .d-pub{fill:var(--pub)} svg.chart .d-new{fill:var(--new)}
 details{margin:12px 0;border:1px solid var(--rule);background:var(--surface)}
 details > summary{cursor:pointer;padding:9px 12px;font:600 13px var(--sans);list-style-position:inside}
 details > summary:focus-visible{outline:2px solid var(--pub);outline-offset:-2px}
@@ -166,9 +169,8 @@ def th(text: str, cls: str = "") -> str:
 
 def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], bench: Sequence[float],
              bench_names: Sequence[str], width: int = 820, label_w: int = 250, row_h: int = 22) -> str:
-    """ One horizontal dumbbell per row: published-equivalent (filled blue), HEAD (hollow) and all-fixes (filled
-    orange) markers on a shared axis, with the Cohen-benchmark thresholds as dashed verticals. `rows` are
-    {"label", "pub", "head", "new"} (any value may be None). """
+    """ One horizontal dumbbell per row: published code (blue) and corrected code (orange) on a shared axis, with the
+    Cohen-benchmark thresholds as dashed verticals. `rows` are {"label", "pub", "new"} (either value may be None). """
     top, bottom, right = 26, 26, 22
     height = top + row_h * len(rows) + bottom
     plot_w = width - label_w - right
@@ -192,8 +194,6 @@ def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], ben
         pub, new = row.get("pub"), row.get("new")
         if pub is not None and new is not None:
             out.append(f'<line class="link" x1="{x(pub):.1f}" y1="{cy:.1f}" x2="{x(new):.1f}" y2="{cy:.1f}"/>')
-        if row.get("head") is not None:
-            out.append(f'<circle class="d-head" cx="{x(row["head"]):.1f}" cy="{cy:.1f}" r="3.2"/>')
         if pub is not None:
             out.append(f'<circle class="d-pub" cx="{x(pub):.1f}" cy="{cy:.1f}" r="4.6"/>')
         if new is not None:
@@ -203,6 +203,24 @@ def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], ben
 
 
 ARM_LEGEND = (
-    '<div class="legend"><span><i class="pub"></i>Published-equivalent (the article)</span>'
-    '<span><i class="head"></i>HEAD today (D-10 shipped)</span><span><i class="new"></i>All fixes merged</span></div>'
+    '<div class="legend"><span><i class="pub"></i>Published code, re-run</span>'
+    '<span><i class="new"></i>Corrected code</span></div>'
 )
+
+DETECTOR_NAMES = {"ivt": "I-VT", "ivvt": "I-VVT", "idt": "I-DT", "idvt": "I-DVT", "engbert": "Engbert", "nh": "NH",
+                  "remodnav": "REMoDNaV"}
+DATASET_LABEL = {"lund2013": "Lund2013", "hfc": "HFC"}
+
+
+def det_name(key: str) -> str:
+    """ Display name of a detector column key (`idt_pub`, `engbert_new`, ... map to the same detector). """
+    return DETECTOR_NAMES.get(rc.canon(key), key)
+
+
+def arrow() -> str:
+    return '<span class="arrow">&rarr;</span>'
+
+
+def pair(pub: str, new: str) -> str:
+    """ A published-to-corrected value pair, colored by arm. """
+    return f'<span class="pub">{pub}</span>{arrow()}<span class="new">{new}</span>'
