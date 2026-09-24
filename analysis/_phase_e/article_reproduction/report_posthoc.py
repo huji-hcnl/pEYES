@@ -388,7 +388,8 @@ def section_method(results: Dict[str, dict]) -> str:
 <p class="note">The article's text describes the post-hoc test after each Friedman test as the Wilcoxon-Nemenyi-McDonald-Thompson test, "also known as Tukey's honestly
 significant difference", and the supplement calls it TukeyHSD. That test ranks within each recording. The released notebooks instead call
 <code>scikit_posthocs.posthoc_nemenyi</code> on the seven per-detector score lists, which ranks all scores jointly and treats the detectors as independent groups (the
-block-aware version is <code>posthoc_nemenyi_friedman</code>). Both were run on the published code and compared with all {total_cells} printed pairwise cells.</p>
+block-aware version is <code>posthoc_nemenyi_friedman</code>). Both were run on the published code: the article's procedure is compared with all {total_cells} printed pairwise cells, the block-aware test with the
+{s(friedman, "article_total")} cells of the Friedman tables.</p>
 {table([th("Printed tables"), th("Cells", "n"), th("p-values reproduced<br>article's code", "n"), th("Markers reproduced<br>article's code", "n"),
         th("p-values reproduced<br>block-aware", "n"), th("Markers reproduced<br>block-aware", "n")], rows, classes="wrap")}
 <div class="callout warn"><p><b>The printed tables come from the independent-groups test, as coded, not from the block-aware test the text names.</b>
