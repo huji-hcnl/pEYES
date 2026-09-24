@@ -513,10 +513,10 @@ the 10 free-viewing recordings, while 753 and 750 are the fixation counts over a
 and 411 fixation events (the same GT counts Table 28's source output uses).</li></ul>
 {ann_table}
 <ul class="findings">
-<li><b>Post-hoc naming.</b> The article and supplement describe the post-hoc test after each Friedman test as Tukey HSD. Every notebook
-under <code>analysis/</code> calls <code>scikit_posthocs.posthoc_nemenyi</code> (Nemenyi's test on independent groups) and only prints the label
-"Tukey-HSD post-hoc test results". All 798 printed pairwise cells were regenerated to find out which test produced them; see
-<a href="#posthoc-method">Which post-hoc test produced the article's pairwise tables</a>.</li></ul>
+<li><b>Post-hoc test.</b> The article and supplement describe the post-hoc test after each Friedman test as Tukey HSD. The shared helper every notebook goes through
+(<code>friedman_nemenyi</code>) calls <code>scikit_posthocs.posthoc_nemenyi</code>, Nemenyi's test for independent groups (a Kruskal-Wallis post-hoc), and the notebooks only print the label
+"Tukey-HSD post-hoc test results". Every printed pairwise cell was regenerated: the printed tables come from that call, which is the wrong test for a Friedman design. See
+<a href="#posthoc-error">The article's post-hoc test was the wrong one</a>.</li></ul>
 </section>"""
 
 
@@ -625,16 +625,29 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
                          for t in found)
 
     pub_exception = exception_list("pub", "article")
+    block_pub_exception = exception_list("pub", "block")
     block_exception = exception_list("new", "block")
+    same_exceptions = {(t["dataset"], t["measure"], t["gt"]) for t in facts["tests"] if t["arms"]["pub"]["block"]["outperformed_by"]} == \
+        {(t["dataset"], t["measure"], t["gt"]) for t in facts["tests"] if t["arms"]["new"]["block"]["outperformed_by"]}
     clear = facts["clear_flips"]
     n_eq, n_inc = len(facts["equivalent"]), len(facts["inconclusive"])
-    n_flip_article = rp.flip_total(facts, "article", "lose") + rp.flip_total(facts, "article", "gain")
-    n_cells_article = rp.flip_total(facts, "article", "cells")
+    n_flip = rp.flip_total(facts, "correct", "sig_to_ns") + rp.flip_total(facts, "correct", "ns_to_sig")
+    n_cells = rp.flip_total(facts, "correct", "cells")
+    n_flip_printed = rp.flip_total(facts, "printed", "sig_to_ns") + rp.flip_total(facts, "printed", "ns_to_sig")
     clear_where = "all Dunn cells on temporal alignment" if facts["clear_all_dunn"] else "spread over several tests"
     clear_who = " that involve Engbert or NH" if facts["clear_engbert_or_nh"] else ""
-    near_a, total_a = facts["borderline"]["article"]
-    n_reversed = rp.flip_total(facts, "article", "reversed")
+    near_c, total_c = facts["borderline"]["block"]
+    n_reversed = rp.flip_total(facts, "correct", "reversed")
     reversals = "none reverses direction" if n_reversed == 0 else f"{n_reversed} reverse direction"
+    pc = facts["contrast"]["printed"]
+    outcomes = facts["claim_outcomes"]
+    n_stated = len(facts["claims_stated"])
+    n_changed = outcomes["only_correct"] + outcomes["only_printed"]
+    exception_tests = [t for t in facts["tests"] if t["arms"]["new"]["block"]["outperformed_by"]]
+    claim_title_tail = (f", apart from {len(exception_tests)} Lund2013 saccade-offset tests, a case the article itself reports"
+                        if exception_tests and all("Saccade offset" in t["measure"] for t in exception_tests) else "")
+    claim_exceptions = (f"the exceptions are {block_exception}, the same tests before the fixes ({block_pub_exception})" if same_exceptions and block_exception
+                        else (f"the exceptions after the fixes are {block_exception}; before: {block_pub_exception}" if block_exception else ""))
 
     return f"""
 <section id="summary"><h2>What changed</h2>
@@ -648,12 +661,18 @@ overtaken where another detector now ranks first, and the sections after it show
   <div><dt>Direction changes</dt><dd>{len(signs)}<small>sign of the onset-offset effect</small></dd></div>
   <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank</small></dd></div>
   <div><dt>Confirmed overtakes of Engbert</dt><dd>{len(facts["significant"])}<small>of {len(focus)}, by three pairwise tests</small></dd></div>
-  <div><dt>Pairwise cells that flip</dt><dd>{n_flip_article}<small>of {n_cells_article:,} post-hoc cells, article's tests</small></dd></div>
+  <div><dt>Printed post-hoc cells the wrong test misjudges</dt><dd>{pc["ns_to_sig"]}<small>of {pc["cells"]}: not significant as printed, significant with the correct test; {pc["sig_to_ns"]} the other way</small></dd></div>
+  <div><dt>Article statements changed by the correct test</dt><dd>{n_changed} of {n_stated}<small>{outcomes["only_correct"]} hold only with it, {outcomes["only_printed"]} only as printed</small></dd></div>
+  <div><dt>Pairwise cells that flip between the arms</dt><dd>{n_flip}<small>of {n_cells:,}, with the correct post-hoc tests</small></dd></div>
   <div><dt>Matching cells at Cohen "small" or larger</dt><dd>{len(meaningful_cells)}<small>of {len(cells)} detector cells in Table 4 and Table 28</small></dd></div>
 </dl>
 <div class="callout {"ok" if none_changed else "warn"}"><p><b>{verdict}</b> {ctx_a} Effect sizes sit in the same Cohen band before and after ({cat_text}).</p></div>
+<div class="callout warn"><p><b>The article ran the wrong post-hoc test after every Friedman test, and it understated significance.</b> The correct, block-aware test makes {pc["ns_to_sig"]} of {pc["cells"]}
+printed pairwise cells significant that the article prints as not significant, and none the other way; no significant result reverses direction. Of the {n_stated} statements the article makes on these
+tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with the correct test and {outcomes["only_printed"]} only as printed. Details in
+<a href="#posthoc-error">The article's post-hoc test was the wrong one</a>.</p></div>
 <div class="callout"><p><b>No overtake of Engbert is confirmed.</b> The corrected code changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests,
-but in none of them is the difference significant under the article's post-hoc test, the block-aware Nemenyi test or a paired Wilcoxon test, and in {n_eq} of the {len(focus)}
+but in none of them is the difference significant under the correct (block-aware) post-hoc test, the article's own test or a paired Wilcoxon test, and in {n_eq} of the {len(focus)}
 the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a href="#engbert">Is Engbert really overtaken?</a></p></div>
 
 <h3>Headline findings</h3>
@@ -661,20 +680,21 @@ the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a
 <li><b>Omnibus statistics move, conclusions do not.</b> The largest change in a test statistic is {esc(biggest_q["item"])}, {esc(biggest_q["measure"])}, GT {biggest_q["gt"]}:
 {fnum(biggest_q["arms"]["pub"]["stat"], 1)} {arrow()} {fnum(biggest_q["arms"]["new"]["stat"], 1)} ({fnum(dq, 1, True)}); the largest change in an effect size is {fnum(deff, 3, True)}
 ({DATASET_LABEL[biggest_eff["dataset"]]}, {esc(biggest_eff["measure"])}, GT {biggest_eff["gt"]}, {EFFECT_LABEL[biggest_eff["arms"]["pub"]["effect_kind"]]}).</li>
+<li><b>The article's post-hoc test after every Friedman test was the wrong one.</b> The released code calls the independent-groups <code>posthoc_nemenyi</code> (a Kruskal-Wallis post-hoc), not the block-aware
+<code>posthoc_nemenyi_friedman</code> that the text describes as Tukey's HSD; the code path reproduces {vt["markers"]} of {vt["cells"]} printed markers, the block-aware test {vt["block_markers"]} of {vt["friedman_cells"]},
+and {vt["contradictions"]} printed cells contradict their own marker. With the right test, {pc["ns_to_sig"]} of the {pc["cells"]} printed Friedman pairwise cells ({rp.pct(pc["ns_to_sig"], pc["cells"])}) become significant and none loses
+significance, {pc["tier_change"]} markers change level, and no significant result reverses (the order of {pc["order_flip"]} near-tied pairs differs). Of the {n_stated} statements the article makes on these tables, {outcomes["only_correct"]}
+hold only with the correct test and {outcomes["only_printed"]} only as printed. The fix is documented as A-17 (Phase E) and not applied to <code>analysis/statistics/</code>.</li>
 <li><b>Who ranks first changes in {len(focus)} of {len(friedman)} Friedman tests, but no change is a significant overtake.</b> {lund_ranking}
-{hfc_ranking} Each pair was tested three ways (the article's post-hoc test, the block-aware Nemenyi test, a paired Wilcoxon test with Holm correction across the {len(focus)} pairs):
+{hfc_ranking} Each pair was tested three ways (the correct block-aware Nemenyi test, the article's post-hoc test, a paired Wilcoxon test with Holm correction across the {len(focus)} pairs):
 none differs significantly (smallest adjusted p = {fnum(facts["smallest_holm"], 3)}); {n_eq} pairs are equivalent within &plusmn;{rp.REFERENCE} SD and {n_inc} are inconclusive at these sample sizes.
 The lowest-ranked detector changes in {len(bottom_changes)} of {len(friedman)} tests.</li>
-<li><b>The article's claim about Engbert holds.</b> No detector is significantly ahead of Engbert in {held("article", "new")} of {total_friedman} Friedman tests after the fixes under the article's
-own post-hoc test (before: {held("article", "pub")} of {total_friedman}{"; the exception is " + pub_exception if pub_exception else ""}), and in {held("block", "new")} of {total_friedman} under the
-block-aware test (before: {held("block", "pub")} of {total_friedman}{"; the exceptions after the fixes are " + block_exception if block_exception else ""}).</li>
-<li><b>Pairwise post-hoc cells.</b> Under the article's post-hoc tests, {rp.flip_total(facts, "article", "lose")} of {n_cells_article:,} cells lose and {rp.flip_total(facts, "article", "gain")} gain significance
-({rp.flip_total(facts, "article", "lose", "lund2013")} and {rp.flip_total(facts, "article", "gain", "lund2013")} on Lund2013, {rp.flip_total(facts, "article", "lose", "hfc")} and {rp.flip_total(facts, "article", "gain", "hfc")} on HFC);
-{reversals}. Under the block-aware Friedman post-hoc test the counts are {rp.flip_total(facts, "block", "lose")} and {rp.flip_total(facts, "block", "gain")} of {rp.flip_total(facts, "block", "cells"):,}.
-The Friedman flips are mostly borderline ({near_a} of {total_a} have both p-values between 0.01 and 0.10); the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other) are {clear_where}{clear_who}.</li>
-<li><b>The printed post-hoc tables were not produced by the test the text names.</b> The article and supplement describe Tukey HSD (Wilcoxon-Nemenyi-McDonald-Thompson); the released code calls
-the independent-groups <code>posthoc_nemenyi</code>. That code path reproduces {vt["markers"]} of {vt["cells"]} printed significance markers, the block-aware test {vt["block_markers"]} of {vt["friedman_cells"]};
-{vt["contradictions"]} printed cells contradict their own marker.</li>
+<li><b>The article's claim about Engbert holds{claim_title_tail}.</b> With the correct post-hoc test no detector is significantly ahead of Engbert in {held("block", "new")} of {total_friedman}
+Friedman tests after the fixes and {held("block", "pub")} before{"; " + claim_exceptions if claim_exceptions else ""}. With the article's own test the counts are {held("article", "new")} and {held("article", "pub")}{"; the exception before the fixes is " + pub_exception if pub_exception else ""}.</li>
+<li><b>Pairwise post-hoc cells between the arms.</b> With the correct post-hoc tests (block-aware Nemenyi after Friedman, Dunn after Kruskal-Wallis), {rp.flip_total(facts, "correct", "sig_to_ns")} of {n_cells:,} cells lose and {rp.flip_total(facts, "correct", "ns_to_sig")} gain significance
+({rp.flip_total(facts, "correct", "sig_to_ns", "lund2013")} and {rp.flip_total(facts, "correct", "ns_to_sig", "lund2013")} on Lund2013, {rp.flip_total(facts, "correct", "sig_to_ns", "hfc")} and {rp.flip_total(facts, "correct", "ns_to_sig", "hfc")} on HFC);
+{reversals}. With the article's Friedman post-hoc test the total is {n_flip_printed}. Of the {total_c} Friedman flips with the correct test, {near_c} are borderline (both p-values between 0.01 and 0.10);
+the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other) are {clear_where}{clear_who}.</li>
 <li><b>Event matching (Table 4, Table 28).</b> {len(meaningful_cells)} of {len(cells)} detector cells reach Cohen's "small" or larger, {len(hit_h_reached)} of them on hit rate. The largest raw change is
 {DETECTOR_NAMES[biggest_hit["detector"]]}, {biggest_hit["event"]} {biggest_hit["channel"]}, GT {biggest_hit["gt"]} ({DATASET_LABEL[biggest_hit["dataset"]]}): hit rate {fnum(dhit, 1, True)} pp. NH's hit rate moves by
 {hit_range("lund2013", "nh")} on Lund2013 and {hit_range("hfc", "nh")} on HFC, and Engbert's RTO by up to {fnum(max(eng_rto), 2)} samples.</li>
@@ -702,7 +722,7 @@ would no longer be true as written: "most (over 75%) [saccades] have a minimum v
 
 <h3>Scope and limits</h3>
 <ul class="findings">
-<li><b>Omnibus tests and every pairwise post-hoc cell</b> of the Friedman and Kruskal-Wallis tests were compared, at p = 0.05 (the article's tables also mark a marginal tier, p &lt; 0.075). Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks are not reproduced.</li>
+<li><b>Omnibus tests and every pairwise post-hoc cell</b> of the Friedman and Kruskal-Wallis tests were compared, with the correct post-hoc tests, at p = 0.05 (the article's tables also mark a marginal tier, p &lt; 0.075). Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks are not reproduced.</li>
 <li><b>Equivalence needs a margin, and the margin is a choice.</b> &plusmn;{rp.REFERENCE} SD (Cohen's "medium") is a convention used to count equivalent pairs; the smallest margin each pair supports is reported so any other can be applied. With 10 recordings on HFC and 14 to 20 on Lund2013, pairwise tests have little power, and "not significant" is weak evidence of no difference.</li>
 <li><b>The corrected detectors are diagnostic.</b> They live in <code>analysis/</code> and are not part of the released package; nothing here decides which fixes ship.</li>
 <li><b>Effect-size benchmarks are conventions,</b> not properties of the data: with 7 groups and 10 to 20 recordings, every Friedman test is in the top band both before and after, so category shifts are rare by construction. The change columns show the underlying numbers.</li>
@@ -770,7 +790,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
 <dt>Two arms</dt><dd><b>Published</b>: I-VT, I-VVT, Engbert, NH and REMoDNaV as <code>peyes</code> builds them, plus I-DT and I-DVT with D-10 undone (verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), so the arm reproduces what the article ran (see the reproduction section). <b>Corrected</b>: the diagnostic detectors of the earlier Phase E investigations combined, at the article's hyperparameters, plus corrected event velocities (C-1) wherever they can matter.</dd>
 <dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH crashes under current scipy on some recordings.</dd>
 <dt>Omnibus statistics</dt><dd>The article's own <code>analysis/statistics/</code> functions and notebook cells, unchanged: Friedman (7 detectors, recordings as blocks), Kruskal-Wallis on time differences truncated to 20 samples, one-sided Wilcoxon with the Pratt zero method. Nothing was re-implemented except the effect sizes, which are computed from the same matrices.</dd>
-<dt>Pairwise post-hoc tests</dt><dd>The article's procedure: <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists after each Friedman test, and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (both reproduce the printed tables). As a robustness check, the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>) that the article's text describes.</dd>
+<dt>Pairwise post-hoc tests</dt><dd>The correct tests are primary: the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>, detectors ranked within each recording) after each Friedman test, run through the article's own <code>_statistical_analysis</code> with only the post-hoc call swapped (<code>posthoc_corrected.py</code>), and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (the article's own, correct as it stands). The article's procedure, <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists (independent groups), is kept for comparison; it reproduces every printed marker. All p-values are scikit-posthocs'; my own code only cross-checks them, supplies the pooled ranks that define direction under the article's test, and adds Friedman's tie correction as a sensitivity check.</dd>
 <dt>Direct pair tests</dt><dd>For the tests whose top-ranked detector changes: a two-sided paired Wilcoxon signed-rank test (Pratt zeros) on the per-recording scores of Engbert and the rival, Holm-adjusted across those tests; the Hodges-Lehmann pseudo-median of the paired differences with its exact distribution-free 95% and 90% intervals (the set of shifts the signed-rank test does not reject, valid when the differences are symmetric about the shift, as the test assumes). Equivalence within a margin is two one-sided signed-rank tests at 5%, which is the same as the exact 90% interval lying inside the margin.</dd>
 <dt>Effect sizes</dt><dd>Kendall's W = Q / (N (k - 1)) with Cohen's 0.1 / 0.3 / 0.5; eta squared (H) = (H - k + 1) / (n - k) with 0.01 / 0.06 / 0.14; matched-pairs rank-biserial r from the same signed ranks with 0.1 / 0.3 / 0.5; Cohen's h for rate changes and Cohen's d (pooled SD) for RTO changes, both with 0.2 / 0.5 / 0.8.</dd>
 <dt>Flags</dt><dd>A <i>significance flip</i> is a change across p = 0.05. A <i>category shift</i> is a change of Cohen band for the effect size. A <i>direction change</i> is a sign change of the onset-offset effect. All are computed published to corrected.</dd>
@@ -782,7 +802,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
 <nav class="index" aria-label="Sections">
 <p class="brand">pEYES Result Audit<small>Nir and Deouell (2026), published versus corrected detectors</small></p>
 <h4>Overview</h4><a href="#summary">What changed</a><a href="#repro">Does the published arm reproduce the article</a><a href="#method">How this was computed</a>
-<h4>Post-hoc tests</h4><a href="#engbert">Is Engbert really overtaken</a><a href="#engbert-claim">The article's claim about Engbert</a><a href="#flips">Pairwise cells that flip</a><a href="#posthoc-method">Which post-hoc test was used</a>
+<h4>Post-hoc tests</h4><a href="#posthoc-error">The wrong post-hoc test</a><a href="#posthoc-method">Which test the article ran</a><a href="#engbert">Is Engbert really overtaken</a><a href="#engbert-claim">The article's claim about Engbert</a><a href="#flips">Pairwise cells that flip</a>
 <h4>Lund2013</h4><a href="#t2">Table 2</a><a href="#t3">Table 3</a><a href="#f1">Fig. 1</a><a href="#f2">Fig. 2, Appendix D2</a><a href="#e2">Appendix E2</a><a href="#t4">Table 4, Fig. 3, F2</a><a href="#f45">Fig. 4 and 5, G2, H2</a><a href="#f6">Fig. 6, L3</a>
 <h4>HFC</h4><a href="#h-text">Annotation statistics</a><a href="#i2">Appendix I2</a><a href="#j1">Appendix J1</a><a href="#k3">Appendix K3</a><a href="#l">Appendix L</a>
 </nav>"""

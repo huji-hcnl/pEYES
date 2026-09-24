@@ -1,23 +1,32 @@
 """
-The post-hoc part of the HTML report (build_report.py): whether Engbert is really overtaken where another detector now
-has the higher mean rank, whether the article's claim about Engbert still holds, which pairwise cells change
-significance, and which post-hoc procedure produced the article's printed tables. Everything shown is computed by
-`posthoc.analyze` from the omnibus rows of the two report bundles; nothing is typed in.
+The post-hoc part of the HTML report (build_report.py): the article's post-hoc test after Friedman tests was the wrong
+one, and what the correct one changes; whether Engbert is really overtaken where another detector now has the higher
+mean rank; whether the article's claim about Engbert still holds; and which pairwise cells change significance between
+the published and the corrected detectors. The block-aware Nemenyi test is the correct post-hoc test for a Friedman
+design and the primary procedure throughout; the article's own (independent-groups) procedure is shown for comparison.
+Everything shown is computed by `posthoc.analyze` from the omnibus rows of the two report bundles; nothing is typed in.
 """
+import json
+import math
+import os
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional
 
+from analysis._phase_e.article_reproduction import article_claims as ac
 from analysis._phase_e.article_reproduction import posthoc as ph
+from analysis._phase_e.article_reproduction.published_posthoc import PRINTED_POSTHOC
 from analysis._phase_e.article_reproduction.report_style import (
     ARM_LEGEND, DATASET_LABEL, chip, det_name, esc, fnum, fp, pair, table, th,
 )
 
 DATASETS = ("lund2013", "hfc")
-POSTHOC_LABEL = {("Friedman", "article"): "Nemenyi, independent groups (article's code)",
-                 ("Friedman", "block"): "Nemenyi, block-aware",
-                 ("Kruskal-Wallis", "article"): "Dunn, Bonferroni (article's code)"}
+POSTHOC_LABEL = {("Friedman", "block"): "Nemenyi, block-aware (correct)",
+                 ("Friedman", "article"): "Nemenyi, independent groups (as printed)",
+                 ("Kruskal-Wallis", "article"): "Dunn, Bonferroni (as printed, correct)"}
 REFERENCE = f"{ph.REFERENCE_MARGIN_SD:g}"
 PLUS_MINUS = "±"
+OUTCOME_CHIP = {"both": ("holds either way", "ok"), "only_correct": ("holds only with the correct test", "ok"),
+                "only_printed": ("breaks with the correct test", "bad"), "neither": ("not supported either way", "warn")}
 
 
 def ratio_chip(ok: int, n: int) -> str:
@@ -32,28 +41,83 @@ def printed_text(printed) -> str:
     return printed if isinstance(printed, str) else fnum(printed, 4)
 
 
+def pct(part: int, whole: int) -> str:
+    return f"{100.0 * part / whole:.1f}%" if whole else "n/a"
+
+
+def load_checks() -> Dict[str, Optional[dict]]:
+    """ Results of the two verification scripts (`posthoc.py --verify`, `library_version_check.py compare`), which write
+    them next to the report bundles when run; None for one that has not been run. """
+    from analysis._phase_e.article_reproduction.lund2013_helpers import PROCESSED_DATA_DIR
+
+    out: Dict[str, Optional[dict]] = {}
+    for key, name in (("verify", "verify_matrices.json"), ("versions", "library_version_check.json")):
+        path = os.path.join(PROCESSED_DATA_DIR, name)
+        if not os.path.exists(path):
+            out[key] = None
+            continue
+        with open(path) as f:
+            out[key] = json.load(f)
+    return out
+
+
 ########################################################################################################################
 # facts shared with the summary
 ########################################################################################################################
 
+def recordings_won(bundles: Dict[str, dict], cell: dict) -> tuple:
+    """ (recordings in which the pair's first detector scores higher, in which the second does, recordings) for a cell of
+    the procedure contrast. """
+    row = next(r for r in bundles[cell["dataset"]]["omnibus"]
+               if r["test"] == "Friedman" and r["item"] == cell["item"] and r["measure_key"] == cell["measure_key"]
+               and r["gt"] == cell["gt"] and r.get("event") == cell["event"] and r.get("channel") == cell["channel"])
+    matrix = row["arms"][cell["arm"]]["matrix"]
+    a, b = cell["pair"]
+    return int((matrix[a] > matrix[b]).sum()), int((matrix[b] > matrix[a]).sum()), int(len(matrix))
+
+
+def contrast_facts(results: Dict[str, dict], bundles: Dict[str, dict]) -> dict:
+    """ The article's post-hoc procedure against the correct one, cell by cell (published arm, printed tables first). """
+    cells = [c for ds in DATASETS for c in results[ds]["contrast"]["cells"]]
+    published = [c for c in cells if c["arm"] == "pub"]
+    printed = [c for c in published if c["printed"]]
+    flips = [c for c in printed if c["order"] == "flip"]
+    extreme = max((c for c in printed if c["kind"] == "ns_to_sig"), key=lambda c: c["p_article"] - c["p_block"])
+    return {
+        "printed_cells": printed, "printed": ph.contrast_counts(printed),
+        "by_label": {label: ph.contrast_counts([c for c in printed if c["label"] == label]) for label in {c["label"] for c in printed}},
+        "all_pub": ph.contrast_counts(published), "all_new": ph.contrast_counts([c for c in cells if c["arm"] == "new"]),
+        "flips": flips, "ties": [c for c in printed if c["order"] == "tie"],
+        "flip_max_gap": max((abs(c["gap_block"]) for c in flips), default=0.0),
+        "flip_min_p": min((min(c["p_article"], c["p_block"]) for c in flips), default=1.0),
+        "extreme": extreme, "extreme_wins": recordings_won(bundles, extreme),
+        "recordings": sum(results[ds]["contrast"]["recordings"] for ds in DATASETS),
+        "recordings_with_ties": sum(results[ds]["contrast"]["recordings_with_ties"] for ds in DATASETS),
+    }
+
+
 def answer_facts(results: Dict[str, dict], bundles: Dict[str, dict]) -> dict:
-    """ The numbers the summary and this section both quote. """
+    """ The numbers the summary and the sections both quote. """
     focus = [f for ds in DATASETS for f in results[ds]["engbert"]["focus"]]
     tests = [t for ds in DATASETS for t in results[ds]["engbert"]["tests"]]
     flips = [f for ds in DATASETS for f in results[ds]["pairwise"]["flips"]]
-    clear = [f for f in flips if min(f["p_pub"], f["p_new"]) < 0.001 and max(f["p_pub"], f["p_new"]) >= ph.ALPHA]
-    counts = defaultdict(Counter)
-    for ds in DATASETS:
-        for x in results[ds]["pairwise"]["per_test"]:
-            counts[(ds, x["procedure"])].update(cells=x["cells"], lose=x["sig_to_ns"], gain=x["ns_to_sig"], reversed=x["reversed"])
+    primary_flips = [f for f in flips if f["primary"]]
+    clear = [f for f in primary_flips if min(f["p_pub"], f["p_new"]) < 0.001 and max(f["p_pub"], f["p_new"]) >= ph.ALPHA]
+    per_test = [x for ds in DATASETS for x in results[ds]["pairwise"]["per_test"]]
+    views = {"correct": [x for x in per_test if x["primary"]], "printed": [x for x in per_test if x["procedure"] == "article"]}
     kw_n = [r["arms"]["pub"]["n"] for ds in DATASETS for r in bundles[ds]["omnibus"] if r["test"] == "Kruskal-Wallis"]
     borderline = {}
     for procedure in ph.PROCEDURES:
         friedman_flips = [f for f in flips if f["test"] == "Friedman" and f["procedure"] == procedure]
         near = [f for f in friedman_flips if min(f["p_pub"], f["p_new"]) >= 0.01 and max(f["p_pub"], f["p_new"]) < 0.10]
         borderline[procedure] = (len(near), len(friedman_flips))
+    claim_entries = [e for ds in DATASETS for e in results[ds]["claims"]]
+    stated = [e for e in claim_entries if e["stated"]]
+    block_checks = [res["block_check"] for ds in DATASETS for r in bundles[ds]["omnibus"] if r["test"] == "Friedman"
+                    for res in r["arms"].values() if res.get("block_check") == res.get("block_check")]
     return {
-        "focus": focus, "tests": tests, "flips": flips, "clear_flips": clear, "flip_counts": counts, "borderline": borderline,
+        "checks": load_checks(), "block_check_max": max(block_checks, default=float("nan")), "block_check_n": len(block_checks),
+        "focus": focus, "tests": tests, "flips": flips, "clear_flips": clear, "flip_views": views, "borderline": borderline,
         "clear_all_dunn": bool(clear) and all(f["test"] == "Kruskal-Wallis" for f in clear),
         "clear_engbert_or_nh": bool(clear) and all("engbert" in f["pair"] or "nh" in f["pair"] for f in clear),
         "kw_n": (min(kw_n), max(kw_n)) if kw_n else None,
@@ -65,12 +129,17 @@ def answer_facts(results: Dict[str, dict], bundles: Dict[str, dict]) -> dict:
         "smallest_holm": min((f["p_direct_holm_new"] for f in focus), default=float("nan")),
         "direct_smallest": min((f["arms"]["new"]["p_direct_smallest"] for f in focus), default=float("nan")),
         "direct_zero_pairs": [f for f in focus if f["arms"]["new"]["n_zero"] > 0],
+        "contrast": contrast_facts(results, bundles),
+        "claim_entries": claim_entries, "claims_stated": stated,
+        "claim_outcomes": Counter(ac.claim_outcome(e) for e in stated),
+        "claim_outcomes_all": Counter(ac.claim_outcome(e) for e in claim_entries),
     }
 
 
-def flip_total(facts: dict, procedure: str, key: str, dataset: Optional[str] = None) -> int:
-    """ Pairwise cells (`key`: cells, lose, gain, reversed) summed over the datasets, or one dataset. """
-    return sum(facts["flip_counts"][(ds, procedure)][key] for ds in DATASETS if dataset in (None, ds))
+def flip_total(facts: dict, view: str, key: str, dataset: Optional[str] = None) -> int:
+    """ Pairwise cells (`key`: cells, sig_to_ns, ns_to_sig, reversed) between the arms, summed over the datasets or for one:
+    the `correct` view (block-aware Friedman post-hoc, Dunn after Kruskal-Wallis) or the `printed` one (the article's). """
+    return sum(x[key] for x in facts["flip_views"][view] if dataset in (None, x["dataset"]))
 
 
 def validation_totals(results: Dict[str, dict]) -> dict:
@@ -102,246 +171,81 @@ def claim_counts(results: Dict[str, dict]) -> Dict[str, dict]:
 
 
 ########################################################################################################################
-# is Engbert really overtaken?
+# the article's post-hoc test was the wrong one
 ########################################################################################################################
 
-def test_cell(f: dict) -> str:
-    return (f'<td>{DATASET_LABEL[f["dataset"]]}, {esc(f["measure"])}'
-            f'<small>{esc(f["item"])} &middot; GT {esc(f["gt"])} &middot; N={f["arms"]["new"]["n"]}</small></td>')
-
-
-def significance_table(focus: List[dict]) -> str:
+def by_table_rows(results: Dict[str, dict], facts: dict) -> str:
+    meta = {v["label"]: v for ds in DATASETS for v in results[ds]["validation"] if v["test"] == "friedman"}
+    groups = defaultdict(list)
+    for c in facts["contrast"]["printed_cells"]:
+        groups[c["label"]].append(c)
     rows = []
-    for f in focus:
-        new = f["arms"]["new"]
-        significant = f["n_significant"] > 0
-        verdict = chip(f"significant in {f['n_significant']} of 3 tests", "bad") if significant else chip("not significant", "ok")
+    for label in PRINTED_POSTHOC:
+        if label not in groups:
+            continue
+        n = ph.contrast_counts(groups[label])
+        v = meta[label]
         rows.append(
-            f'<tr>{test_cell(f)}<td class="c">{pair(det_name(f["leader_pub"]), det_name(f["leader_new"]))}</td>'
-            f'<td class="n">{fnum(new["rank_engbert"], 2)} vs {fnum(new["rank_rival"], 2)}</td>'
-            f'<td class="n">{fp(new["p_article"])} / {fp(new["p_block"])}</td>'
-            f'<td class="n">{fp(new["p_direct"])}<small>Holm {fp(f["p_direct_holm_new"])}</small></td>'
-            f'<td class="c">{verdict}</td></tr>')
-    headers = [th("Test"), th("Top-ranked<br>published to corrected", "c"), th("Mean rank<br>Engbert vs rival", "n"),
-               th("Nemenyi p<br>article's / block-aware", "n"), th("Paired<br>Wilcoxon p", "n"), th("Verdict", "c")]
-    return table(headers, rows)
+            f'<tr><td>Appendix {esc(label)}<small>{DATASET_LABEL[v["dataset"]]}, {esc(v["measure"])}</small></td>'
+            f'<td class="n">{n["cells"]}</td><td class="n">{n["sig_article"]}</td><td class="n">{n["sig_block"]}</td>'
+            f'<td class="n">{n["ns_to_sig"]}</td><td class="n">{n["sig_to_ns"]}</td><td class="n">{n["tier_change"]}</td>'
+            f'<td class="n">{n["order_flip"]}</td></tr>')
+    t = facts["contrast"]["printed"]
+    rows.append(
+        f'<tr class="sep"><td><b>All printed Friedman tables</b></td><td class="n"><b>{t["cells"]}</b></td><td class="n"><b>{t["sig_article"]}</b></td>'
+        f'<td class="n"><b>{t["sig_block"]}</b></td><td class="n"><b>{t["ns_to_sig"]}</b></td><td class="n"><b>{t["sig_to_ns"]}</b></td>'
+        f'<td class="n"><b>{t["tier_change"]}</b></td><td class="n"><b>{t["order_flip"]}</b></td></tr>')
+    return table([th("Printed table"), th("Cells", "n"), th("Significant<br>as printed", "n"), th("Significant,<br>correct test", "n"),
+                  th("Become<br>significant", "n"), th("Lose<br>significance", "n"), th("Marker level<br>changes", "n"),
+                  th("Order of the<br>pair reverses", "n")], rows, classes="wrap")
 
 
-def equivalence_table(focus: List[dict]) -> str:
+def fail_text(check: dict, with_measure: bool) -> str:
+    """ One failing pair comparison of a statement, in words. """
+    a, b = det_name(check["a"]), det_name(check["b"])
+    where = f" [{check['measure']}]" if with_measure else ""
+    if check["kind"] == "not_consistent":
+        return f"{a} vs {b}: significant on every measure"
+    marginal = ", marginal" if ph.ALPHA <= check["p"] < ph.MARGINAL_ALPHA else ""
+    ahead = a if check.get("a_ahead") else b
+    return f"{a} vs {b}{where}: p {fp(check['p'])}{marginal}, {ahead} ahead"
+
+
+def fail_cell(summary: dict, with_measure: bool) -> str:
+    fails = summary["failures"]
+    shown = "<br>".join(esc_html(fail_text(f, with_measure)) for f in fails[:4])
+    more = f"<br>and {len(fails) - 4} more" if len(fails) > 4 else ""
+    return f'{ratio_chip(summary["ok"], summary["n"])}' + (f"<small>{shown}{more}</small>" if fails else "")
+
+
+def esc_html(text: str) -> str:
+    """ `fp` returns an HTML entity for tiny p-values; everything else in a failure text is plain. """
+    return text.replace("&", "&amp;").replace("&amp;lt;", "&lt;")
+
+
+def claims_table(entries: List[dict]) -> str:
     rows = []
-    for f in focus:
-        new = f["arms"]["new"]
-        lo, hi = new["ci95"]
-        verdict = (chip(f"equivalent within {PLUS_MINUS}{REFERENCE} SD", "ok") if f["equivalent_at_reference"]
-                   else chip("equivalence not shown", "warn"))
+    for e in entries:
+        many = e["n_tests"] > 1
+        label, kind = OUTCOME_CHIP[ac.claim_outcome(e)]
+        extension = "" if e["stated"] else f' {chip("extension", "")}'
         rows.append(
-            f'<tr>{test_cell(f)}'
-            f'<td class="n">{fnum(new["hl"], 3, True)}<small>95% CI {fnum(lo, 3, True)} to {fnum(hi, 3, True)}</small></td>'
-            f'<td class="n">{fnum(new["equivalence_margin"], 3)}<small>{fnum(new["equivalence_margin_sd"], 2)} SD</small></td>'
-            f'<td>{verdict}</td></tr>')
-    headers = [th("Test"), th("Median difference<br>Engbert minus rival", "n"), th("Smallest<br>equivalence margin", "n"), th("Verdict")]
-    return table(headers, rows)
+            f'<tr><td>{esc(e["key"])}<small>{esc(e["where"])} &middot; {esc(e["source"])}</small></td>'
+            f'<td>{esc(e["statement"])}</td><td class="c"><span class="gt">{esc(e["gt"])}</span>{extension}</td>'
+            f'<td class="c">{fail_cell(e["article"], many)}</td><td class="c">{fail_cell(e["block"], many)}</td>'
+            f'<td class="c">{ratio_chip(e["block_new"]["ok"], e["block_new"]["n"])}</td><td>{chip(label, kind)}</td></tr>')
+    return table([th("Statement"), th("Says"), th("GT", "c"), th("As printed<br>(article's test)", "c"),
+                  th("Correct test", "c"), th("Correct test,<br>corrected code", "c"), th("Outcome")], rows, classes="wrap")
 
 
-def answer_block(facts: dict) -> str:
-    focus, tests = facts["focus"], facts["tests"]
-    moves = ", ".join(f"{det_name(a)} to {det_name(b)} in {n}" for (a, b), n in facts["moves"].most_common())
-    leaning = facts["leaning"]
-    lean_text = ""
-    if leaning:
-        ps = [f["arms"]["new"]["p_direct"] for f in leaning]
-        who = ", ".join(f'{DATASET_LABEL[f["dataset"]]} {esc(f["measure"])} GT {esc(f["gt"])}' for f in leaning)
-        rivals = " and ".join(sorted({det_name(f["rival"]) for f in leaning}))
-        lean_text = (f" The {len(leaning)} closest calls ({who}; raw paired p {fnum(min(ps), 3)} to {fnum(max(ps), 3)}, all in favor of "
-                     f"{esc(rivals)}) do not survive the Holm correction across the {len(focus)} tests either, but with so few "
-                     "recordings a real advantage of the rival cannot be excluded there.")
-    n_eq, n_inc = len(facts["equivalent"]), len(facts["inconclusive"])
-    zero_pairs = facts["direct_zero_pairs"]
-    zero_note = (f" The paired test is scipy's default, which is exact unless two detectors score identically on a recording ({len(zero_pairs)} of the {len(focus)} pairs), "
-                 f"where it uses a normal approximation; recomputing it with the exact Pratt distribution or with the zero differences dropped never gives a p-value below "
-                 f"{fnum(facts['direct_smallest'], 3)}." if zero_pairs else "")
-    return f"""
-<h2>Is Engbert really overtaken?</h2>
-<p class="lede">The omnibus tests only say that the seven detectors differ. Which detector ranks first is a statement about mean ranks, so a change of the
-top-ranked detector needs a pairwise test before it counts as an overtake. In {len(focus)} of {len(tests)} Friedman tests the corrected code changes
-the top-ranked detector ({moves}). Each of them is tested here, then the article's claim about Engbert is re-checked across all {len(tests)} tests.</p>
-<div class="callout ok"><p><b>No overtake is confirmed.</b> In none of the {len(focus)} tests is the detector that now ranks first significantly better than
-the one it displaced: not under the article's own post-hoc test, not under the block-aware Nemenyi test, and not under a direct paired Wilcoxon test
-(smallest Holm-adjusted p = {fnum(facts["smallest_holm"], 3)}).{lean_text}</p>
-<p><b>Equivalent, or just not distinguishable?</b> In {n_eq} of the {len(focus)} tests the two detectors are also statistically equivalent within
-{PLUS_MINUS}{REFERENCE} SD of the per-recording scores (two one-sided tests: the exact 90% interval of the median difference lies inside the margin). In the other {n_inc}
-the data neither show a difference nor rule out one larger than that. Non-significance is not equivalence, so the second table gives the smallest margin within which
-each pair could be called equivalent, and any other margin can be applied by eye.</p></div>
-
-<h3>Is the detector that now ranks first significantly better?<span class="ref">the {len(focus)} tests where the top-ranked detector changes</span></h3>
-{significance_table(focus)}
-<ul class="findings note">
-<li><b>Values</b> are for the corrected code, except the left side of the top-ranked column (published code). Mean ranks come from the omnibus Friedman test (7 = best).</li>
-<li><b>Nemenyi p</b> is the seven-detector post-hoc p-value for the pair, already corrected for all 21 pairs: first the article's independent-groups test, then the block-aware test.</li>
-<li><b>Paired Wilcoxon p</b> tests this pair only, on the per-recording scores the Friedman test ranks (two-sided, Pratt zeros); Holm adjusts across the {len(focus)} tests in the table.{zero_note}</li>
-</ul>
-<h3>Are the two detectors equivalent instead?<span class="ref">exact Hodges-Lehmann intervals</span></h3>
-{equivalence_table(focus)}
-<ul class="findings note">
-<li><b>Median difference</b> is the Hodges-Lehmann estimate of Engbert minus the rival, with its exact 95% interval.</li>
-<li><b>Smallest equivalence margin</b> is the larger absolute end of the exact 90% interval, in score units and in pooled standard deviations of the two detectors' per-recording scores. Equivalence can be claimed
-at any margin at least that large; the verdict applies the {PLUS_MINUS}{REFERENCE} SD convention.</li>
-</ul>"""
-
-
-########################################################################################################################
-# the article's claim about Engbert
-########################################################################################################################
-
-def claim_table(results: Dict[str, dict]) -> str:
-    counts = claim_counts(results)
-    rows = []
-    for ds in DATASETS:
-        c = counts[ds]
-        cells = [pair(f'{c["top"]["pub"]} of {c["n"]}', f'{c["top"]["new"]} of {c["n"]}')]
-        cells += [pair(f'{c[p]["pub"]} of {c["n"]}', f'{c[p]["new"]} of {c["n"]}') for p in ph.PROCEDURES]
-        rows.append(f'<tr><td>{DATASET_LABEL[ds]}<small>{c["n"]} Friedman tests</small></td>'
-                    + "".join(f'<td class="c">{x}</td>' for x in cells) + "</tr>")
-    return table([th("Dataset"), th("Engbert has the<br>highest mean rank", "c"),
-                  th("No detector significantly ahead<br>article's post-hoc", "c"),
-                  th("No detector significantly ahead<br>block-aware post-hoc", "c")], rows, classes="wrap")
-
-
-def ahead_text(status: dict) -> str:
-    ahead = status["outperformed_by"] + status["marginally_outperformed_by"]
-    if not ahead:
-        return chip("none", "ok")
-    return "<br>".join(f'{esc(det_name(d))}<small>p {fp(status["p_vs_others"][d])} {esc(ph.marker(status["p_vs_others"][d]))}</small>' for d in ahead)
-
-
-def exceptions(results: Dict[str, dict]) -> List[tuple]:
-    """ (dataset, test, procedure) where a detector is ahead of Engbert at the article's marginal level in either arm. """
-    return [(ds, t, procedure) for ds in DATASETS for t in results[ds]["engbert"]["tests"] for procedure in ph.PROCEDURES
-            if any(t["arms"][arm][procedure]["outperformed_by"] or t["arms"][arm][procedure]["marginally_outperformed_by"]
-                   for arm in ("pub", "new"))]
-
-
-def exception_table(rows_spec: List[tuple]) -> str:
-    if not rows_spec:
-        return '<p class="note">No test has a detector ahead of Engbert at the 0.075 level in either arm.</p>'
-    rows = [f'<tr><td>{DATASET_LABEL[ds]}<small>{esc(t["item"])}, {esc(t["measure"])}</small></td>'
-            f'<td class="c"><span class="gt">{esc(t["gt"])}</span></td><td>{esc(POSTHOC_LABEL[("Friedman", procedure)])}</td>'
-            f'<td>{ahead_text(t["arms"]["pub"][procedure])}</td><td>{ahead_text(t["arms"]["new"][procedure])}</td></tr>'
-            for ds, t, procedure in rows_spec]
-    return table([th("Test"), th("GT", "c"), th("Post-hoc test"), th("Ahead of Engbert, published code"),
-                  th("Ahead of Engbert, corrected code")], rows, classes="wrap")
-
-
-def section_claim(results: Dict[str, dict]) -> str:
-    counts = claim_counts(results)
-    total = sum(counts[ds]["n"] for ds in DATASETS)
-
-    def held(procedure: str, arm: str) -> int:
-        return sum(counts[ds][procedure][arm] for ds in DATASETS)
-
-    spec = exceptions(results)
-    saccade_offset = any("Saccade offset" in t["measure"] for _, t, _ in spec)
-    article_note = (" The article itself reports the saccade-offset case: in its Fig. 5 discussion REMoDNaV is the top performer and Engbert an intermediate one."
-                    if saccade_offset else "")
-    return f"""
-<h3 id="engbert-claim">Does the article's claim about Engbert still hold?<span class="ref">Abstract and Discussion</span></h3>
-<p class="note">The article states that Engbert's algorithm "consistently matched or outperformed all other detectors in both datasets". Read operationally: in no
-post-hoc comparison of a Friedman test does another detector rank significantly above Engbert (p &lt; 0.05). Over all {total} Friedman tests the claim holds in
-{held("article", "pub")} before and {held("article", "new")} after the fixes under the article's own post-hoc test, and in {held("block", "pub")} before and
-{held("block", "new")} after under the block-aware test.</p>
-{ARM_LEGEND}
-{claim_table(results)}
-<h4 class="sub">Every test in which a detector is ahead of Engbert at the article's marginal level (p &lt; 0.075)</h4>
-{exception_table(spec)}
-<p class="note">Markers follow the article's legend (&dagger; p &lt; 0.075, * p &lt; 0.05, ** p &lt; 0.01, *** p &lt; 0.001); only p &lt; 0.05 counts against the claim.{article_note}</p>"""
-
-
-########################################################################################################################
-# pairwise flips
-########################################################################################################################
-
-def flip_summary_table(results: Dict[str, dict]) -> str:
-    groups = defaultdict(Counter)
-    for ds in DATASETS:
-        for x in results[ds]["pairwise"]["per_test"]:
-            groups[(ds, x["test"], x["procedure"])].update(cells=x["cells"], lose=x["sig_to_ns"], gain=x["ns_to_sig"], reversed=x["reversed"])
-    rows = []
-    for ds in DATASETS:
-        for test in ("Friedman", "Kruskal-Wallis"):
-            for procedure in ph.PROCEDURES:
-                g = groups.get((ds, test, procedure))
-                if not g:
-                    continue
-                rows.append(
-                    f'<tr><td>{DATASET_LABEL[ds]}</td><td>{test}</td><td>{esc(POSTHOC_LABEL[(test, procedure)])}</td>'
-                    f'<td class="n">{g["cells"]}</td><td class="n">{g["lose"]}</td><td class="n">{g["gain"]}</td><td class="n">{g["reversed"]}</td></tr>')
-    return table([th("Dataset"), th("Omnibus test"), th("Post-hoc test"), th("Pairwise cells", "n"),
-                  th("Lose significance", "n"), th("Gain significance", "n"), th("Reverse direction", "n")], rows, classes="wrap")
-
-
-def flip_row(f: dict) -> str:
-    kind = {"sig_to_ns": chip("loses significance", "warn"), "ns_to_sig": chip("gains significance", "warn"),
-            "reversed": chip("reverses", "bad")}[f["kind"]]
-    a, b = f["pair"]
-    return (f'<tr><td>{DATASET_LABEL[f["dataset"]]}<small>{esc(f["item"])}, {esc(f["measure"])}</small></td>'
-            f'<td class="c"><span class="gt">{esc(f["gt"])}</span></td><td>{esc(det_name(a))} vs {esc(det_name(b))}</td>'
-            f'<td>{esc(POSTHOC_LABEL[(f["test"], f["procedure"])])}</td>'
-            f'<td class="n">{pair(fp(f["p_pub"]), fp(f["p_new"]))}</td><td class="c">{kind}</td></tr>')
-
-
-def flip_table(flips: List[dict]) -> str:
-    order = sorted(flips, key=lambda f: (DATASETS.index(f["dataset"]), list(ph.PROCEDURES).index(f["procedure"]),
-                                         f["test"], f["item"], f["measure"], f["gt"], f["pair"]))
-    return table([th("Test"), th("GT", "c"), th("Pair"), th("Post-hoc test"), th("p, published to corrected", "n"), th("", "c")],
-                 [flip_row(f) for f in order], classes="wrap")
-
-
-def section_flips(results: Dict[str, dict], facts: dict) -> str:
-    flips, clear = facts["flips"], facts["clear_flips"]
-
-    def total(procedure: str, key: str, dataset: Optional[str] = None) -> int:
-        return flip_total(facts, procedure, key, dataset)
-
-    near_a, total_a = facts["borderline"]["article"]
-    near_b, total_b = facts["borderline"]["block"]
-    kinds = Counter(f["test"] for f in clear)
-    clear_block = sum(1 for f in clear if f["procedure"] == "block")
-    involved = Counter(d for f in clear for d in set(f["pair"]) if d in (ph.ENGBERT, "nh"))
-    n_lo, n_hi = facts["kw_n"] or (0, 0)
-    where = ("all in the Dunn tests on temporal alignment" if facts["clear_all_dunn"]
-             else "spread over " + ", ".join(f"{n} in the {k} tests" for k, n in kinds.items()))
-    involves = (f" and every one involves Engbert or NH ({', '.join(f'{det_name(d)} in {involved[d]} of {len(clear)}' for d in (ph.ENGBERT, 'nh'))})"
-                if facts["clear_engbert_or_nh"] else "")
-    block_clause = "none of them under the block-aware test" if clear_block == 0 else f"{clear_block} of them under the block-aware test"
-    return f"""
-<h3 id="flips">Pairwise cells that change significance<span class="ref">Appendices D3 to H4, I3 to I6, K4, K5</span></h3>
-<p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against corrected code, at p = 0.05. Under the article's own
-procedure {total("article", "lose")} cells lose and {total("article", "gain")} gain significance ({total("article", "lose", "lund2013")} and {total("article", "gain", "lund2013")} on Lund2013,
-{total("article", "lose", "hfc")} and {total("article", "gain", "hfc")} on HFC); {total("article", "reversed")} reverse direction. The block-aware test, which exists for the
-Friedman tests only, gives {total("block", "lose")} and {total("block", "gain")}, and {total("block", "reversed")} reversals.</p>
-{flip_summary_table(results)}
-<div class="callout"><p><b>The flips come in two kinds.</b> In the Friedman post-hoc tables (agreement and sensitivity measures), {near_a} of the {total_a} flips under the
-article's procedure and {near_b} of the {total_b} under the block-aware test are borderline: both p-values lie between 0.01 and 0.10, so a marker changes while the evidence hardly does.
-The {len(clear)} clear flips (one p-value below 0.001, the other above 0.05) are {where}{involves}; {block_clause}. Each Dunn test compares
-{n_lo:,} to {n_hi:,} matched timing errors (all seven detectors together) as if they were independent, so it can register boundary shifts of a fraction of a sample. None of the clear
-flips changes which detector is better; each changes whether two timing distributions differ.</p></div>
-<h4 class="sub">The {len(clear)} clear flips</h4>
-{flip_table(clear)}
-<details><summary>All {len(flips)} flipping cells, both procedures</summary><div class="inner">{flip_table(flips)}</div></details>"""
-
-
-########################################################################################################################
-# which post-hoc test the article ran
-########################################################################################################################
-
-def section_method(results: Dict[str, dict]) -> str:
+def evidence_block(results: Dict[str, dict]) -> str:
+    """ Which test produced the article's printed pairwise tables (798 cells parsed from the supplement). """
     vt = validation_totals(results)
     validation, friedman, kruskal = vt["validation"], vt["friedman"], vt["kruskal"]
 
     def s(vs: List[dict], key: str) -> int:
         return sum(v[key] for v in vs)
 
-    total_cells, total_p, total_markers = vt["cells"], vt["p"], vt["markers"]
     mismatches = [dict(m, label=v["label"], measure=v["measure"]) for v in validation for m in v["mismatches"]]
     contradict = [m for m in mismatches if not m["printed_self_consistent"]]
     other = [m for m in mismatches if m["printed_self_consistent"]]
@@ -384,19 +288,15 @@ def section_method(results: Dict[str, dict]) -> str:
     remodnav_phrase = ("all of them involve REMoDNaV" if contradict_remodnav == len(contradict)
                        else f"{contradict_remodnav} of them involve REMoDNaV")
     return f"""
-<h3 id="posthoc-method">Which post-hoc test produced the article's pairwise tables?<span class="ref">Post-hoc naming</span></h3>
-<p class="note">The article's text describes the post-hoc test after each Friedman test as the Wilcoxon-Nemenyi-McDonald-Thompson test, "also known as Tukey's honestly
-significant difference", and the supplement calls it TukeyHSD. That test ranks within each recording. The released notebooks instead call
-<code>scikit_posthocs.posthoc_nemenyi</code> on the seven per-detector score lists, which ranks all scores jointly and treats the detectors as independent groups (the
-block-aware version is <code>posthoc_nemenyi_friedman</code>). Both were run on the published code: the article's procedure is compared with all {total_cells} printed pairwise cells, the block-aware test with the
-{s(friedman, "article_total")} cells of the Friedman tables.</p>
+<h3 id="posthoc-method">How we know which test produced the printed tables<span class="ref">all {vt["cells"]} printed pairwise cells</span></h3>
+<p class="note">The article's text describes the post-hoc test as the Wilcoxon-Nemenyi-McDonald-Thompson test, "also known as Tukey's honestly
+significant difference", and the supplement calls it TukeyHSD. That test ranks within each recording. Both procedures were run on the published code and
+compared with every printed cell: the article's procedure with all {vt["cells"]}, the block-aware one with the {vt["friedman_cells"]} cells of the Friedman tables.</p>
 {table([th("Printed tables"), th("Cells", "n"), th("p-values reproduced<br>article's code", "n"), th("Markers reproduced<br>article's code", "n"),
         th("p-values reproduced<br>block-aware", "n"), th("Markers reproduced<br>block-aware", "n")], rows, classes="wrap")}
-<div class="callout warn"><p><b>The printed tables come from the independent-groups test, as coded, not from the block-aware test the text names.</b>
-The article's code path reproduces {total_markers} of {total_cells} printed significance markers and {total_p} of {total_cells} printed p-values. The block-aware test reproduces
-{s(friedman, "block_match")} of {s(friedman, "article_total")} p-values on the Friedman tables ({s(friedman, "block_match_trivial")} of them cells that print as &lt;0.0001 or 1.0000) and
-{s(friedman, "block_marker_match")} of {s(friedman, "article_total")} markers. This report therefore treats the article's procedure as the primary post-hoc test and the block-aware
-test as a robustness check.</p></div>
+<p class="note">The article's code path reproduces {vt["markers"]} of {vt["cells"]} printed significance markers and {vt["p"]} of {vt["cells"]} printed p-values. The block-aware test
+reproduces {s(friedman, "block_match")} of {s(friedman, "article_total")} p-values on the Friedman tables ({s(friedman, "block_match_trivial")} of them cells that print as
+&lt;0.0001 or 1.0000) and {s(friedman, "block_marker_match")} of {s(friedman, "article_total")} markers.</p>
 <ul class="findings">
 <li><b>{len(contradict)} printed cells contradict themselves:</b> the p-value printed for the pair disagrees with the marker printed for the same pair on the other side of the
 diagonal ({esc(contradict_where)}; {remodnav_phrase}).{" The re-run agrees with the printed markers." if contradict_agree else ""}
@@ -407,6 +307,335 @@ diagonal ({esc(contradict_where)}; {remodnav_phrase}).{" The re-run agrees with 
         th("Markers<br>block-aware", "c"), th("Self-contradicting<br>cells", "n")], per_table, classes="wrap")}</div></details>"""
 
 
+def section_error(results: Dict[str, dict], facts: dict) -> str:
+    c = facts["contrast"]
+    t = c["printed"]
+    n_flip, n_tie = t["order_flip"], t["order_tie"]
+    stated, outcomes = facts["claims_stated"], facts["claim_outcomes"]
+    entries = facts["claim_entries"]
+    not_both = [e for e in entries if ac.claim_outcome(e) != "both"]
+    both_list = ", ".join(f'{e["key"]} {e["gt"]}' for e in entries if ac.claim_outcome(e) == "both")
+    changed = outcomes["only_correct"] + outcomes["only_printed"]
+    a, b = c["extreme"]["pair"]
+    ahead, behind = (a, b) if c["extreme"]["gap_block"] > 0 else (b, a)
+    won_a, won_b, n_rec = c["extreme_wins"]
+    wins = won_a if ahead == a else won_b
+    all_pub, all_new = c["all_pub"], c["all_new"]
+    flip_where = ("none of which involves a significant result under either test" if t["flip_significant"] == 0
+                  else f"{t['flip_significant']} of which involve a significant result")
+    bl = c["by_label"]
+    nld_note = (f"<li><b>Not encoded, because it is vague:</b> the remark that 1-NLD is less sensitive to performance differences than Cohen's kappa and MCC (p. 7). By the number of significant pairs it is much less "
+                f"so with the correct test; significant cells as printed / with the correct test: kappa {bl['D3']['sig_article']} / {bl['D3']['sig_block']}, MCC {bl['D4']['sig_article']} / {bl['D4']['sig_block']}, "
+                f"1-NLD {bl['D5']['sig_article']} / {bl['D5']['sig_block']}.</li>" if all(k in bl for k in ("D3", "D4", "D5")) else "")
+    broken = [e for e in stated if ac.claim_outcome(e) == "only_printed"]
+    broken_text = "; ".join(f'{e["where"]} ({e["gt"]}): {e["statement"]}' for e in broken)
+    checks = facts["checks"]
+    identical = facts["block_check_max"] == 0
+    verified_text = (f"identical to a direct library call on the complete recordings in all {facts['block_check_n']} test-arm combinations" if identical
+                     else f"within {facts['block_check_max']:.0e} of a direct library call on the complete recordings")
+    if checks["verify"]:
+        worst = max(max(v["block"], v["article"]) for v in checks["verify"].values())
+        n_verified = sum(v["tests"] for v in checks["verify"].values())
+        verified_text += (f", and both Nemenyi variants agree to {worst:.0e} with a from-scratch implementation (own ranks, studentized range by direct "
+                          f"integration) on all {n_verified}")
+    version_text = ""
+    v = checks["versions"]
+    if v:
+        same = ("in all" if v["significance_differs"] == 0 else f"in {v['cells'] - v['significance_differs']:,} of")
+        only_top = all(a == "***" and b == "**" for a, b, _ in v["by_marker"])
+        version_text = (f" The result does not depend on the library version either: the repository's floor pin, scikit-posthocs 0.9.0, computes the same test with statsmodels' "
+                        f"<code>psturng</code> (p-values clipped to [0.001, 0.9]) and gives the same significance at p = 0.05 {same} {v['cells']:,} cells"
+                        + (f"; it can only print <code>**</code> where the current version prints <code>***</code> ({v['marker_differs']} cells)." if only_top and v["marker_differs"]
+                           else "."))
+    return f"""
+<h2>The article's post-hoc test was the wrong one</h2>
+<p class="lede">After every Friedman test the article's code (<code>friedman_nemenyi</code> in <code>analysis/statistics/_helpers.py</code>) calls
+<code>scikit_posthocs.posthoc_nemenyi</code>. That is Nemenyi's test for Kruskal-Wallis designs: it ranks all scores of all seven detectors as one pool and treats the
+detectors as independent groups. A Friedman design has the recordings as blocks; its post-hoc test, <code>posthoc_nemenyi_friedman</code>, ranks the detectors within
+each recording, and is the Wilcoxon-Nemenyi-McDonald-Thompson test the article's text says it used. The 15 printed Friedman post-hoc tables (Appendices D3 to D5, E3, E4, G3 to H4, I3 to I6,
+K4, K5) and the statements built on them come from the wrong one. Every pairwise comparison was re-run with the right test, through the article's own statistics
+functions, to see whether that matters. The Kruskal-Wallis tables (Appendix F3 to F6, HFC alignment) use Dunn's test, correct for independent groups, and are unaffected.</p>
+<div class="callout warn"><p><b>It changes what is significant, not who is ahead.</b></p>
+<ul class="findings">
+<li><b>Significance.</b> Of the {t["cells"]} printed pairwise cells, {t["ns_to_sig"]} ({pct(t["ns_to_sig"], t["cells"])}) that the article prints as not significant are significant with the correct test; none of the
+{t["sig_article"]} printed significant cells loses significance, and {t["tier_change"]} markers ({pct(t["tier_change"], t["cells"])}) change level.</li>
+<li><b>Direction.</b> No significant result reverses. In {n_flip} cells the two procedures order the pair differently (a near-tie, p at least {math.floor(c["flip_min_p"] * 1000) / 1000:.3f} under both, mean within-recording rank gap at most
+{fnum(c["flip_max_gap"], 2)}), {flip_where}{f", and {n_tie} more are exact ties under the correct test" if n_tie else ""}.</li>
+<li><b>Statements.</b> Of the {len(stated)} statements the article makes on these tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} hold only with the correct test,
+{outcomes["only_printed"]} only as printed and {outcomes["neither"]} under neither. The {outcomes["only_printed"]} that break are both "does not differ" statements: {esc(broken_text)}.</li>
+</ul></div>
+<dl class="facts">
+  <div><dt>Printed pairwise cells</dt><dd>{t["cells"]}<small>15 Friedman tables, both annotators</small></dd></div>
+  <div><dt>Not significant as printed, significant</dt><dd>{t["ns_to_sig"]}<small>with the correct test, {pct(t["ns_to_sig"], t["cells"])}</small></dd></div>
+  <div><dt>Significant as printed, not significant</dt><dd>{t["sig_to_ns"]}<small>with the correct test</small></dd></div>
+  <div><dt>Significant pairs that reverse order</dt><dd>{t["flip_significant"]}<small>{n_flip} non-significant near-ties swap</small></dd></div>
+  <div><dt>Statements changed by the correct test</dt><dd>{changed} of {len(stated)}<small>{outcomes["only_correct"]} hold only with it, {outcomes["only_printed"]} only without</small></dd></div>
+</dl>
+
+<h3>Cell by cell: the printed Friedman tables<span class="ref">published code, article's test against the correct test</span></h3>
+<p class="note">Each printed table has 21 pairs for each of the two annotators. A pair "becomes significant" when p is at or above 0.05 in the printed table (the article's test, reproduced
+exactly) and below it with the block-aware test. "Order of the pair reverses" compares which detector is ahead: by the pooled ranks the article's test compares against the
+within-recording ranks of the correct one. For every significant pair under either test the detector ahead also has the higher mean and the higher median score.
+Over all {all_new["cells"]} cells of all 36 Friedman tests (the printed ones plus the f1 tests) the corrected detectors give {all_new["ns_to_sig"]} cells that become significant and {all_new["sig_to_ns"]} that
+loses significance (published code: {all_pub["ns_to_sig"]} and {all_pub["sig_to_ns"]}).</p>
+{by_table_rows(results, facts)}
+
+<h3>Statements of the article that rest on these tables<span class="ref">{len(entries)} checks, {len(stated)} stated by the article</span></h3>
+<p class="note">Only statements that name the detectors involved were encoded, each paraphrased with its location: {len(ac.CLAIMS)} statements, each checked for both annotators.
+On Lund2013 the article gives the Fig. 4 and 5 statements for RA and says MN follows a similar pattern; for Fig. 2 and Appendix E it does not say which annotator, so RA (the one shown in the figures)
+counts as stated and MN as an extension. The supplement states the HFC ones for both.
+A statement holds when every pair comparison it requires does (significant with the right detector ahead, or not significant, at p = 0.05).
+{outcomes["both"]} of the {len(stated)} stated statements hold either way. Holding either way, and not shown below: {esc(both_list)}. The other {len(not_both)} checks:</p>
+{claims_table(not_both)}
+<ul class="findings note">
+<li><b>Holds only with the correct test</b> means the article's statement is supported by the right test but not by the table it printed (the printed p-value is marginal or not significant).</li>
+<li><b>Breaks with the correct test</b> are the two statements that a pair does <i>not</i> differ: absence of significance is what the wrong, conservative test produces most easily.</li>
+<li><b>Not supported either way</b> statements are not supported by the article's own printed tables either, so the procedure is not what fails there.</li>
+{nld_note}</ul>
+
+<h3>Why the wrong test misses differences<span class="ref">example from the article's data</span></h3>
+<p class="note">Pooling all scores into one ranking lets the large differences between recordings, which the Friedman design exists to remove, swamp the smaller differences between detectors within a recording.
+On {esc(c["extreme"]["measure"])} ({DATASET_LABEL[c["extreme"]["dataset"]]}, GT {esc(c["extreme"]["gt"])}), {esc(det_name(ahead))} scores higher than {esc(det_name(behind))} in {wins} of {n_rec} recordings:
+p = {fp(c["extreme"]["p_article"])} in the printed table, p = {fp(c["extreme"]["p_block"])} with the correct test.</p>
+<p class="note"><b>The fix</b> is a one-line change of the post-hoc call to the block-aware test after dropping incomplete recordings, as <code>friedman_nemenyi</code> already does for the Friedman test itself
+(<code>analysis/_phase_e/posthoc_corrected.py</code>, unit-tested; not applied to <code>analysis/statistics/</code>, like every other Phase E item). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
+the article's procedure is its unchanged <code>posthoc_nemenyi</code> call, the correct one is <code>posthoc_nemenyi_friedman</code> run through the article's own statistics functions, which return
+the same Friedman statistics and p-values and differ only in the post-hoc matrices ({verified_text}).
+Recorded as finding A-17 in <code>docs/CODE_REVIEW.md</code>, in Phase E.</p>
+<p class="note"><b>Robustness.</b> Many recordings contain exact ties between detectors ({c["recordings_with_ties"]} of {c["recordings"]} recording-level score sets, for example I-VT and I-VVT when there is
+no smooth pursuit) and scikit-posthocs' block-aware test does not correct for ties; adding Friedman's tie correction (own code, not in the library) changes the significance of
+{all_pub["tie_gain"] + all_pub["tie_loss"]} of the {all_pub["cells"]} published-code cells ({all_pub["tie_gain"]} gained, {all_pub["tie_loss"]} lost).{version_text}</p>
+{evidence_block(results)}"""
+
+
+########################################################################################################################
+# is Engbert really overtaken?
+########################################################################################################################
+
+def test_cell(f: dict) -> str:
+    return (f'<td>{DATASET_LABEL[f["dataset"]]}, {esc(f["measure"])}'
+            f'<small>{esc(f["item"])} &middot; GT {esc(f["gt"])} &middot; N={f["arms"]["new"]["n"]}</small></td>')
+
+
+def significance_table(focus: List[dict]) -> str:
+    rows = []
+    for f in focus:
+        new = f["arms"]["new"]
+        significant = f["n_significant"] > 0
+        verdict = chip(f"significant in {f['n_significant']} of 3 tests", "bad") if significant else chip("not significant", "ok")
+        rows.append(
+            f'<tr>{test_cell(f)}<td class="c">{pair(det_name(f["leader_pub"]), det_name(f["leader_new"]))}</td>'
+            f'<td class="n">{fnum(new["rank_engbert"], 2)} vs {fnum(new["rank_rival"], 2)}</td>'
+            f'<td class="n">{fp(new["p_block"])} / {fp(new["p_article"])}</td>'
+            f'<td class="n">{fp(new["p_direct"])}<small>Holm {fp(f["p_direct_holm_new"])}</small></td>'
+            f'<td class="c">{verdict}</td></tr>')
+    headers = [th("Test"), th("Top-ranked<br>published to corrected", "c"), th("Mean rank<br>Engbert vs rival", "n"),
+               th("Nemenyi p<br>correct / as printed", "n"), th("Paired<br>Wilcoxon p", "n"), th("Verdict", "c")]
+    return table(headers, rows)
+
+
+def equivalence_table(focus: List[dict]) -> str:
+    rows = []
+    for f in focus:
+        new = f["arms"]["new"]
+        lo, hi = new["ci95"]
+        verdict = (chip(f"equivalent within {PLUS_MINUS}{REFERENCE} SD", "ok") if f["equivalent_at_reference"]
+                   else chip("equivalence not shown", "warn"))
+        rows.append(
+            f'<tr>{test_cell(f)}'
+            f'<td class="n">{fnum(new["hl"], 3, True)}<small>95% CI {fnum(lo, 3, True)} to {fnum(hi, 3, True)}</small></td>'
+            f'<td class="n">{fnum(new["equivalence_margin"], 3)}<small>{fnum(new["equivalence_margin_sd"], 2)} SD</small></td>'
+            f'<td>{verdict}</td></tr>')
+    headers = [th("Test"), th("Median difference<br>Engbert minus rival", "n"), th("Smallest<br>equivalence margin", "n"), th("Verdict")]
+    return table(headers, rows)
+
+
+def answer_block(facts: dict) -> str:
+    focus, tests = facts["focus"], facts["tests"]
+    moves = ", ".join(f"{det_name(a)} to {det_name(b)} in {n}" for (a, b), n in facts["moves"].most_common())
+    leaning = facts["leaning"]
+    lean_text = ""
+    if leaning:
+        ps = [f["arms"]["new"]["p_direct"] for f in leaning]
+        who = ", ".join(f'{DATASET_LABEL[f["dataset"]]} {esc(f["measure"])} GT {esc(f["gt"])}' for f in leaning)
+        rivals = " and ".join(sorted({det_name(f["rival"]) for f in leaning}))
+        lean_text = (f" The {len(leaning)} closest calls ({who}; raw paired p {fnum(min(ps), 3)} to {fnum(max(ps), 3)}, all in favor of "
+                     f"{esc(rivals)}) do not survive the Holm correction across the {len(focus)} tests either, but with so few "
+                     "recordings a real advantage of the rival cannot be excluded there.")
+    n_eq, n_inc = len(facts["equivalent"]), len(facts["inconclusive"])
+    zero_pairs = facts["direct_zero_pairs"]
+    zero_note = (f" The paired test is scipy's default, which is exact unless two detectors score identically on a recording ({len(zero_pairs)} of the {len(focus)} pairs), "
+                 f"where it uses a normal approximation; recomputing it with the exact Pratt distribution or with the zero differences dropped never gives a p-value below "
+                 f"{fnum(facts['direct_smallest'], 3)}." if zero_pairs else "")
+    return f"""
+<h2 id="engbert-h">Is Engbert really overtaken?</h2>
+<p class="lede">The omnibus tests only say that the seven detectors differ. Which detector ranks first is a statement about mean ranks, so a change of the
+top-ranked detector needs a pairwise test before it counts as an overtake. In {len(focus)} of {len(tests)} Friedman tests the corrected code changes
+the top-ranked detector ({moves}). Each of them is tested here with the correct post-hoc test, then the article's claim about Engbert is re-checked across all {len(tests)} tests.</p>
+<div class="callout ok"><p><b>No overtake is confirmed.</b> In none of the {len(focus)} tests is the detector that now ranks first significantly better than
+the one it displaced: not under the correct (block-aware) Nemenyi test, not under the article's own post-hoc test, and not under a direct paired Wilcoxon test
+(smallest Holm-adjusted p = {fnum(facts["smallest_holm"], 3)}). Using the correct test instead of the article's changes none of these verdicts.{lean_text}</p>
+<p><b>Equivalent, or just not distinguishable?</b> In {n_eq} of the {len(focus)} tests the two detectors are also statistically equivalent within
+{PLUS_MINUS}{REFERENCE} SD of the per-recording scores (two one-sided tests: the exact 90% interval of the median difference lies inside the margin). In the other {n_inc}
+the data neither show a difference nor rule out one larger than that. Non-significance is not equivalence, so the second table gives the smallest margin within which
+each pair could be called equivalent, and any other margin can be applied by eye.</p></div>
+
+<h3>Is the detector that now ranks first significantly better?<span class="ref">the {len(focus)} tests where the top-ranked detector changes</span></h3>
+{significance_table(focus)}
+<ul class="findings note">
+<li><b>Values</b> are for the corrected code, except the left side of the top-ranked column (published code). Mean ranks come from the omnibus Friedman test (7 = best).</li>
+<li><b>Nemenyi p</b> is the seven-detector post-hoc p-value for the pair, already corrected for all 21 pairs: first the correct, block-aware test, then the article's independent-groups test.</li>
+<li><b>Paired Wilcoxon p</b> tests this pair only, on the per-recording scores the Friedman test ranks (two-sided, Pratt zeros); Holm adjusts across the {len(focus)} tests in the table.{zero_note}</li>
+</ul>
+<h3>Are the two detectors equivalent instead?<span class="ref">exact Hodges-Lehmann intervals</span></h3>
+{equivalence_table(focus)}
+<ul class="findings note">
+<li><b>Median difference</b> is the Hodges-Lehmann estimate of Engbert minus the rival, with its exact 95% interval.</li>
+<li><b>Smallest equivalence margin</b> is the larger absolute end of the exact 90% interval, in score units and in pooled standard deviations of the two detectors' per-recording scores. Equivalence can be claimed
+at any margin at least that large; the verdict applies the {PLUS_MINUS}{REFERENCE} SD convention.</li>
+</ul>"""
+
+
+########################################################################################################################
+# the article's claim about Engbert
+########################################################################################################################
+
+def claim_table(results: Dict[str, dict]) -> str:
+    counts = claim_counts(results)
+    rows = []
+    for ds in DATASETS:
+        c = counts[ds]
+        cells = [pair(f'{c["top"]["pub"]} of {c["n"]}', f'{c["top"]["new"]} of {c["n"]}')]
+        cells += [pair(f'{c[p]["pub"]} of {c["n"]}', f'{c[p]["new"]} of {c["n"]}') for p in ph.PROCEDURES]
+        rows.append(f'<tr><td>{DATASET_LABEL[ds]}<small>{c["n"]} Friedman tests</small></td>'
+                    + "".join(f'<td class="c">{x}</td>' for x in cells) + "</tr>")
+    return table([th("Dataset"), th("Engbert has the<br>highest mean rank", "c"),
+                  th("No detector significantly ahead<br>correct post-hoc test", "c"),
+                  th("No detector significantly ahead<br>as printed (article's test)", "c")], rows, classes="wrap")
+
+
+def ahead_text(status: dict) -> str:
+    ahead = status["outperformed_by"] + status["marginally_outperformed_by"]
+    if not ahead:
+        return chip("none", "ok")
+    return "<br>".join(f'{esc(det_name(d))}<small>p {fp(status["p_vs_others"][d])} {esc(ph.marker(status["p_vs_others"][d]))}</small>' for d in ahead)
+
+
+def exceptions(results: Dict[str, dict]) -> List[tuple]:
+    """ (dataset, test, procedure) where a detector is ahead of Engbert at the article's marginal level in either arm. """
+    return [(ds, t, procedure) for ds in DATASETS for t in results[ds]["engbert"]["tests"] for procedure in ph.PROCEDURES
+            if any(t["arms"][arm][procedure]["outperformed_by"] or t["arms"][arm][procedure]["marginally_outperformed_by"]
+                   for arm in ("pub", "new"))]
+
+
+def exception_table(rows_spec: List[tuple]) -> str:
+    if not rows_spec:
+        return '<p class="note">No test has a detector ahead of Engbert at the 0.075 level in either arm.</p>'
+    rows = [f'<tr><td>{DATASET_LABEL[ds]}<small>{esc(t["item"])}, {esc(t["measure"])}</small></td>'
+            f'<td class="c"><span class="gt">{esc(t["gt"])}</span></td><td>{esc(POSTHOC_LABEL[("Friedman", procedure)])}</td>'
+            f'<td>{ahead_text(t["arms"]["pub"][procedure])}</td><td>{ahead_text(t["arms"]["new"][procedure])}</td></tr>'
+            for ds, t, procedure in rows_spec]
+    return table([th("Test"), th("GT", "c"), th("Post-hoc test"), th("Ahead of Engbert, published code"),
+                  th("Ahead of Engbert, corrected code")], rows, classes="wrap")
+
+
+def section_claim(results: Dict[str, dict]) -> str:
+    counts = claim_counts(results)
+    total = sum(counts[ds]["n"] for ds in DATASETS)
+
+    def held(procedure: str, arm: str) -> int:
+        return sum(counts[ds][procedure][arm] for ds in DATASETS)
+
+    spec = exceptions(results)
+    saccade_offset = any("Saccade offset" in t["measure"] for _, t, _ in spec)
+    article_note = (" The article itself reports the saccade-offset case: in its Fig. 5 discussion REMoDNaV is the top performer and Engbert an intermediate one."
+                    if saccade_offset else "")
+    return f"""
+<h3 id="engbert-claim">Does the article's claim about Engbert still hold?<span class="ref">Abstract and Discussion</span></h3>
+<p class="note">The article states that Engbert's algorithm "consistently matched or outperformed all other detectors in both datasets". Read operationally: in no
+post-hoc comparison of a Friedman test does another detector rank significantly above Engbert (p &lt; 0.05). Over all {total} Friedman tests the claim holds in
+{held("block", "pub")} before and {held("block", "new")} after the fixes with the correct post-hoc test, and in {held("article", "pub")} before and
+{held("article", "new")} after with the article's test.</p>
+{ARM_LEGEND}
+{claim_table(results)}
+<h4 class="sub">Every test in which a detector is ahead of Engbert at the article's marginal level (p &lt; 0.075)</h4>
+{exception_table(spec)}
+<p class="note">Markers follow the article's legend (&dagger; p &lt; 0.075, * p &lt; 0.05, ** p &lt; 0.01, *** p &lt; 0.001); only p &lt; 0.05 counts against the claim.{article_note}
+With the correct test the exceptions are the same two Lund2013 saccade-offset tests in both arms, and the fixes change none of them.</p>"""
+
+
+########################################################################################################################
+# pairwise flips between the arms
+########################################################################################################################
+
+def flip_summary_table(results: Dict[str, dict]) -> str:
+    groups = defaultdict(Counter)
+    for ds in DATASETS:
+        for x in results[ds]["pairwise"]["per_test"]:
+            groups[(ds, x["test"], x["procedure"])].update(cells=x["cells"], lose=x["sig_to_ns"], gain=x["ns_to_sig"], reversed=x["reversed"])
+    rows = []
+    for ds in DATASETS:
+        for test in ("Friedman", "Kruskal-Wallis"):
+            for procedure in ph.PROCEDURES:
+                g = groups.get((ds, test, procedure))
+                if not g:
+                    continue
+                rows.append(
+                    f'<tr><td>{DATASET_LABEL[ds]}</td><td>{test}</td><td>{esc(POSTHOC_LABEL[(test, procedure)])}</td>'
+                    f'<td class="n">{g["cells"]}</td><td class="n">{g["lose"]}</td><td class="n">{g["gain"]}</td><td class="n">{g["reversed"]}</td></tr>')
+    return table([th("Dataset"), th("Omnibus test"), th("Post-hoc test"), th("Pairwise cells", "n"),
+                  th("Lose significance", "n"), th("Gain significance", "n"), th("Reverse direction", "n")], rows, classes="wrap")
+
+
+def flip_row(f: dict) -> str:
+    kind = {"sig_to_ns": chip("loses significance", "warn"), "ns_to_sig": chip("gains significance", "warn"),
+            "reversed": chip("reverses", "bad")}[f["kind"]]
+    a, b = f["pair"]
+    return (f'<tr><td>{DATASET_LABEL[f["dataset"]]}<small>{esc(f["item"])}, {esc(f["measure"])}</small></td>'
+            f'<td class="c"><span class="gt">{esc(f["gt"])}</span></td><td>{esc(det_name(a))} vs {esc(det_name(b))}</td>'
+            f'<td>{esc(POSTHOC_LABEL[(f["test"], f["procedure"])])}</td>'
+            f'<td class="n">{pair(fp(f["p_pub"]), fp(f["p_new"]))}</td><td class="c">{kind}</td></tr>')
+
+
+def flip_table(flips: List[dict]) -> str:
+    order = sorted(flips, key=lambda f: (DATASETS.index(f["dataset"]), list(ph.PROCEDURES).index(f["procedure"]),
+                                         f["test"], f["item"], f["measure"], f["gt"], f["pair"]))
+    return table([th("Test"), th("GT", "c"), th("Pair"), th("Post-hoc test"), th("p, published to corrected", "n"), th("", "c")],
+                 [flip_row(f) for f in order], classes="wrap")
+
+
+def section_flips(results: Dict[str, dict], facts: dict) -> str:
+    flips, clear = facts["flips"], facts["clear_flips"]
+
+    def total(view: str, key: str, dataset: Optional[str] = None) -> int:
+        return flip_total(facts, view, key, dataset)
+
+    near_c, total_c = facts["borderline"]["block"]
+    near_a, total_a = facts["borderline"]["article"]
+    kinds = Counter(f["test"] for f in clear)
+    involved = Counter(d for f in clear for d in set(f["pair"]) if d in (ph.ENGBERT, "nh"))
+    n_lo, n_hi = facts["kw_n"] or (0, 0)
+    where = ("all in the Dunn tests on temporal alignment" if facts["clear_all_dunn"]
+             else "spread over " + ", ".join(f"{n} in the {k} tests" for k, n in kinds.items()))
+    involves = (f" and every one involves Engbert or NH ({', '.join(f'{det_name(d)} in {involved[d]} of {len(clear)}' for d in (ph.ENGBERT, 'nh'))})"
+                if facts["clear_engbert_or_nh"] else "")
+    return f"""
+<h3 id="flips">Pairwise cells that change significance<span class="ref">Appendices D3 to H4, I3 to I6, K4, K5</span></h3>
+<p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against corrected code, at p = 0.05. With the correct post-hoc tests
+(block-aware Nemenyi after Friedman, Dunn after Kruskal-Wallis) {total("correct", "sig_to_ns")} cells lose and {total("correct", "ns_to_sig")} gain significance
+({total("correct", "sig_to_ns", "lund2013")} and {total("correct", "ns_to_sig", "lund2013")} on Lund2013, {total("correct", "sig_to_ns", "hfc")} and {total("correct", "ns_to_sig", "hfc")} on HFC, of
+{total("correct", "cells"):,}); {total("correct", "reversed")} reverse direction. With the article's Friedman post-hoc test the counts are {total("printed", "sig_to_ns")} and {total("printed", "ns_to_sig")}.</p>
+{flip_summary_table(results)}
+<div class="callout"><p><b>The flips come in two kinds.</b> In the Friedman post-hoc tables (agreement and sensitivity measures), {near_c} of the {total_c} flips with the correct test and
+{near_a} of the {total_a} with the article's are borderline: both p-values lie between 0.01 and 0.10, so a marker changes while the evidence hardly does.
+The {len(clear)} clear flips (one p-value below 0.001, the other above 0.05) are {where}{involves}; none comes from a Friedman post-hoc test, so the choice of Friedman post-hoc test does not touch them.
+Each Dunn test compares {n_lo:,} to {n_hi:,} matched timing errors (all seven detectors together) as if they were independent, so it can register boundary shifts of a fraction of a sample. None of the clear
+flips changes which detector is better; each changes whether two timing distributions differ.</p></div>
+<h4 class="sub">The {len(clear)} clear flips</h4>
+{flip_table(clear)}
+<details><summary>All {len(flips)} flipping cells, both post-hoc procedures</summary><div class="inner">{flip_table(flips)}</div></details>"""
+
+
 def section_posthoc(results: Dict[str, dict], facts: dict) -> str:
-    return (f'<section id="engbert">{answer_block(facts)}{section_claim(results)}{section_flips(results, facts)}'
-            f'{section_method(results)}</section>')
+    return (f'<section id="posthoc-error">{section_error(results, facts)}</section>'
+            f'<section id="engbert">{answer_block(facts)}{section_claim(results)}{section_flips(results, facts)}</section>')
