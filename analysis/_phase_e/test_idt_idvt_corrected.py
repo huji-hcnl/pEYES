@@ -14,6 +14,7 @@ import numpy as np
 
 from peyes._DataModels.Detector import IDTDetector, IDVTDetector
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
+from analysis._phase_e.article_reproduction.published_detectors import PublishedIDTDetector
 from analysis._phase_e.idt_idvt_corrected import CorrectedIDTDetector, CorrectedIDVTDetector
 
 _VIEWER_DISTANCE_CM = 60.0
@@ -64,7 +65,7 @@ class TestD10TailLabeling(unittest.TestCase):
     samples that were never evaluated at all - previously left UNDEFINED by omission, not by a classification. """
 
     def test_tail_left_undefined_by_buggy_detector_but_labeled_by_corrected(self):
-        buggy = _make_idt(IDTDetector)
+        buggy = _make_idt(PublishedIDTDetector)     # pre-D-10 behavior: production IDTDetector has shipped the fix
         buggy._sr = 500.0  # only set by .detect()'s normal flow otherwise
         self.assertEqual(5, buggy._calculate_window_size_samples(np.zeros(100)), "test assumes ws=5 (10ms @ 500Hz)")
         px_threshold = buggy._get_global_threshold(
