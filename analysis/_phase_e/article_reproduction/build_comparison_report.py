@@ -231,7 +231,19 @@ def checks_table(bundle: dict) -> str:
     differ = [k for k, r in d2.items() if r["published"] is not None and not rc.reproduces_published(r["arms"]["pub"]["stat"], r["published"], 1)]
     swapped = [k for k in differ if k[0] in counterpart and rc.reproduces_published(d2[(counterpart[k[0]], k[1])]["arms"]["pub"]["stat"], d2[k]["published"], 1)]
     note = (f'<p class="note">Fig. 2: {len(differ)} of the {len(d2)} printed Q values differ from the code, and {len(swapped)} of those equal the other column\'s code value '
-            "(Appendix D2 prints the MCC and 1-NLD columns transposed). The other rows are explained in the item notes.</p>")
+            "(Appendix D2 prints the MCC and 1-NLD columns transposed). The other printed-value differences are explained in the item notes.</p>")
+    # the few values that differ from the authors' committed output
+    resid = [c for item_key, _ in wanted for c in bundle["checks"] if c["item"] == item_key and c["exact_ok"] is False
+             and (item_key != "Fig. 6 / Appendix L3" or c["measure"].startswith("Saccade"))]
+    omni = [c for c in resid if c["kind"] == "omnibus"]
+    align = [c for c in resid if c["kind"] == "alignment"]
+    if resid:
+        largest = max((abs(c["computed"] - c["exact"]) for c in omni if isinstance(c["exact"], float)), default=0.0)
+        scoped = (all("Saccade" in c["measure"] for c in omni)
+                  and all(c["measure"].split()[0] in ("nh", "remodnav") and "saccade" in c["measure"] for c in align))
+        note += (f'<p class="note">Against the authors\' committed output, {len(omni)} Kruskal-Wallis values (largest difference {largest:.2f} in H) and {len(align)} Table 4 cells '
+                 + ("(NH and REMoDNaV) differ slightly, all on saccade boundaries. The audit reads this as a few boundary samples moving under a different numerical library stack."
+                    if scoped else "differ; see the audit's list of residual differences.") + "</p>")
     return table([th("Quantity behind the item"), th("Published code equals the printed value", "c"),
                   th("Published code equals the authors' committed output", "c")], rows) + note
 
@@ -327,8 +339,8 @@ Table 4 (the cells in the daggered table), and the detector-level moves in Fig. 
     checks = f"""
 <section id="checks"><h2>Does the baseline reproduce the article?</h2>
 <p class="lede">A comparison is only as good as its published-code column. The quantities behind each item were checked against the printed value (to its printed
-precision) and against the exact output the authors committed in their notebooks. Figures 1 to 5 were also compared with the printed figures by eye: the re-runs
-are indistinguishable from them. Fig. 6 matches except for REMoDNaV.</p>
+precision) and against the exact output the authors committed in their notebooks. Figures 1 to 5 were also compared with the printed figures by eye, side by side
+at page size, and the published-code re-runs match them closely. Fig. 6 matches except for REMoDNaV.</p>
 {checks_table(bundle)}
 <p class="note">Where the printed article and the released code disagree, the released code is the reference: the differences are listed in the item notes and in the audit, and none involves the fixes.</p>
 </section>"""
