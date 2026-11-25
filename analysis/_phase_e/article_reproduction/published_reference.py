@@ -138,6 +138,18 @@ TABLE3 = {
     ("saccade", "min_velocity"): 23.36, ("pso", "duration"): 92.5, ("blink", "duration"): 100.0,
 }
 
+# Table 1 (main text), in the printed row order: detector key -> (printed name, threshold type, reference as printed,
+# EM types marked with a check: FIX, SAC, PSO, SP, BLI). The marks say which EM types a detector is designed to detect.
+TABLE1 = {
+    "ivt": ("I-VT", "Global", "Salvucci & Goldberg, 2000", ("FIXATION", "SACCADE", "BLINK")),
+    "idt": ("I-DT", "Global", "Salvucci & Goldberg, 2000", ("FIXATION", "SACCADE", "BLINK")),
+    "ivvt": ("I-VVT", "Global", "Komogortsev & Karpov, 2013", ("FIXATION", "SACCADE", "SMOOTH_PURSUIT", "BLINK")),
+    "idvt": ("I-DVT", "Global", "Komogortsev & Karpov, 2013", ("FIXATION", "SACCADE", "SMOOTH_PURSUIT", "BLINK")),
+    "engbert": ("Engbert", "Adaptive", "Engbert & Kliegl, 2003; Engbert & Mergenthaler, 2006", ("FIXATION", "SACCADE", "BLINK")),
+    "nh": ("NH", "Adaptive", "Nyström & Holmqvist, 2010", ("FIXATION", "SACCADE", "PSO", "BLINK")),
+    "remodnav": ("REMoDNaV", "Adaptive", "Dar et al., 2021", ("FIXATION", "SACCADE", "PSO", "SMOOTH_PURSUIT", "BLINK")),
+}
+
 # HFC-image annotation statistics quoted in the results text (HFC section): RA/MN fixation-sample share and the
 # number of distinct fixation events.
 HFC_TEXT = {"RA": (82.0, 753), "MN": (84.0, 750)}
