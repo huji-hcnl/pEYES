@@ -10,11 +10,12 @@ Terms (the audit's "published" arm is called "published code" here, its "correct
     published code  the released code, re-run (I-DT and I-DVT with D-10 undone so the arm matches what the article ran)
     v1.0            every Phase E fix merged, the audit's "corrected" arm
 
-Marks, by the largest change an item shows between published code and v1.0 (d is Cohen's d, h for proportions):
+Marks, by the largest change an item shows between published code and v1.0 (d is Cohen's d, h for proportions; for the d' figures
+d is computed on each detector's per-recording d' values, never on the d' difference itself):
     Unchanged           no value differs
     Slight change       d below 0.1 and event counts below 10%
-    Visible change      d from 0.1 to 0.25 or event counts from 10% to 25%
-    Significant change  a statistical test changes significance, an effect changes sign, d above 0.25 or event counts above 25%
+    Visible change      d from 0.1 to 0.5 or event counts from 10% to 25%
+    Large change        a statistical test changes significance, an effect changes sign, d above 0.5 or event counts above 25%
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -26,8 +27,8 @@ from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.report_style import DETECTOR_NAMES, esc, fnum, table, th
 
 DET = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-SLIGHT_D, SIGNIFICANT_D = 0.1, 0.25            # Cohen's d (h for proportions) between the published code and v1.0
-SLIGHT_PCT, SIGNIFICANT_PCT = 10.0, 25.0       # relative change of an event count shown in an item
+SLIGHT_D, LARGE_D = 0.1, 0.5                   # Cohen's d (h for proportions) between the published code and v1.0
+SLIGHT_PCT, LARGE_PCT = 10.0, 25.0             # relative change of an event count shown in an item
 EM_COLUMNS = [("FIXATION", "FIX"), ("SACCADE", "SAC"), ("PSO", "PSO"), ("SMOOTH_PURSUIT", "SP"), ("BLINK", "BLI")]
 EM_NOUN = {"FIX": "fixation", "SAC": "saccade", "PSO": "PSO", "SP": "smooth-pursuit", "BLI": "blink"}
 GROUPS = [("fixation", "onset"), ("fixation", "offset"), ("saccade", "onset"), ("saccade", "offset")]
@@ -87,10 +88,10 @@ def posthoc_p(result: dict, a: str, b: str) -> float:
 
 def verdict(max_effect: float = 0.0, max_count_pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = (),
             sign_change: bool = False) -> Tuple[str, str]:
-    significant = (any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or sign_change
-                   or (np.isfinite(max_effect) and max_effect > SIGNIFICANT_D) or max_count_pct > SIGNIFICANT_PCT)
-    if significant:
-        return "Significant change", "bad"
+    large = (any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or sign_change
+             or (np.isfinite(max_effect) and max_effect > LARGE_D) or max_count_pct > LARGE_PCT)
+    if large:
+        return "Large change", "bad"
     if not changed:
         return "Unchanged", "ok"
     if (np.isfinite(max_effect) and max_effect >= SLIGHT_D) or max_count_pct >= SLIGHT_PCT:
@@ -122,6 +123,13 @@ def detector_effects(cells: Sequence[dict]) -> Dict[str, float]:
     for c in cells:
         effects[c["detector"]] = max(effects.get(c["detector"], 0.0), cell_effect(c))
     return effects
+
+
+def effect_clause(effects: Dict[str, float], mover: str) -> str:
+    """ For the d' figures: the Cohen's d that sets the mark, quoted beside the raw d' change (of detector `mover`) so the two are not mistaken
+    for each other. d is computed on each detector's per-recording d' values (the shift in units of their spread), not on the d' difference. """
+    lead = max(effects, key=effects.get)
+    return f"Cohen's d of the per-recording d&prime; values is at most {effects[lead]:.2f}" + ("" if lead == mover else f" ({name(lead)})")
 
 
 def fmt_cov(v: float, printed: float) -> str:
@@ -305,7 +313,8 @@ def table4(bundle: dict) -> Item:
     comparable = [c for c in cells if c["arms"].get("pub") and c["arms"].get("new") and c["detector"] not in ("RA", "MN")]
     n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["pub"])[j] != _shown(c["arms"]["new"])[j])
     effects = detector_effects(comparable)
-    n_large = sum(1 for c in comparable if cell_effect(c) > SIGNIFICANT_D)
+    n_visible = sum(1 for c in comparable if SLIGHT_D <= cell_effect(c) <= LARGE_D)
+    n_large = sum(1 for c in comparable if cell_effect(c) > LARGE_D)
 
     def hit_move(c: dict) -> float:
         return 100 * (c["arms"]["new"]["hit_rate"] - c["arms"]["pub"]["hit_rate"])
@@ -318,8 +327,9 @@ def table4(bundle: dict) -> Item:
     rto_text = f"timing offsets up to {fnum(abs(rto_move(top_rto)), 1)} samples"
     largest = (f"{name(top_hit['detector'])}'s ({hit_text}, {rto_text})" if top_hit["detector"] == top_rto["detector"]
                else f"{name(top_hit['detector'])}'s {hit_text} and {name(top_rto['detector'])}'s {rto_text}")
+    beyond = f", {n_large} by more" if n_large else ", none by more"
     changed = (f"{n_changed} of the {3 * len(comparable)} detector values change. The largest moves are {largest}; "
-               f"{n_large} of {len(comparable)} cells move by more than {SIGNIFICANT_D} in Cohen's d.")
+               f"{n_visible} of {len(comparable)} cells move by Cohen's d of {SLIGHT_D} to {LARGE_D}{beyond}.")
     printed_cells = [c for c in cells if c["published"] is not None and c["arms"].get("pub")]
     differing = [c for c in printed_cells if any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
@@ -377,8 +387,7 @@ def fig1(bundle: dict) -> Item:
         d = max(abs(r["dur_d"]), abs(r["amp_d"]))
         effects[r["det"]] = max(effects.get(r["det"], 0.0), d)
         movement[r["det"]] = max(movement.get(r["det"], 0.0), d, abs(r["pct"]) / 100.0)
-    shape =("the duration and amplitude distributions barely move." if max_d < SLIGHT_D
-             else "the duration and amplitude distributions shift slightly." if max_d <= SIGNIFICANT_D
+    shape = ("the duration and amplitude distributions barely move." if max_d < SLIGHT_D
              else f"the duration and amplitude distributions shift by up to d = {max_d:.2f}.")
     changed = f"Event counts shift by up to {max_pct:.0f}%, most for {name(top['det'])}'s {top['event']}s; {shape}"
     return Item(
@@ -434,9 +443,9 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
         p_leaders += [posthoc_p(r["arms"][arm], lp, ln) for arm in ("pub", "new")]
     p_leaders = [p for p in p_leaders if np.isfinite(p)]
     verdict_text = "" if not p_leaders else (", not significantly" if min(p_leaders) >= 0.05 else ", significantly in a post-hoc test")
-    ranking = ("the top-ranked detector is unchanged." if not moved_leaders else
-               "the top-ranked detector changes at " + " and ".join(f"{ch}s ({a} to {b})" for ch, a, b in moved_leaders) + verdict_text + ".")
-    changed = f"d&prime; at the 5-sample window moves by up to {abs(top['delta']):.2f} ({name(top['det'])}); {ranking}"
+    ranking = ("The top-ranked detector is unchanged." if not moved_leaders else
+               "The top-ranked detector changes at " + " and ".join(f"{ch}s ({a} to {b})" for ch, a, b in moved_leaders) + verdict_text + ".")
+    changed = f"d&prime; at the 5-sample window moves by up to {abs(top['delta']):.2f} ({name(top['det'])}); {effect_clause(effects, top['det'])}. {ranking}"
     return Item(
         f"fig{figure}", "Figure", figure, f"{event.title()} boundary sensitivity index across temporal thresholds, relative to RA", page,
         verdict(max(effects.values()), tests=tests), changed, changed, why_updates(effects), effects=effects)
@@ -458,8 +467,8 @@ def fig6(bundle: dict, numbers: dict) -> Item:
     top = max(moves, key=lambda m: abs(m["delta"]))
     tests = tests_for(bundle, "Fig. 6 / Appendix L3", event="saccade")
     all_sig = all(r["arms"][a]["p"] < 0.001 for r in tests for a in ("pub", "new"))
-    changed = (f"Median d&prime; moves by up to {abs(top['delta']):.2f} ({name(top['det'])}, GT {top['gt']}), and the onset advantage over offsets "
-               + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
+    changed = (f"Median d&prime; moves by up to {abs(top['delta']):.2f} ({name(top['det'])}, GT {top['gt']}); {effect_clause(effects, top['det'])}. "
+               "The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
     medians = [pub["RA"][b]["remodnav"]["median"] for b in ("onset", "offset")]
     means = [numbers["pub"]["fig4_5_boundary_RA"]["saccade"][b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
     note = ("The REMoDNaV panel of the printed Fig. 6 shows median d&prime; of about 2.4 (onsets) and 1.0 (offsets) for GT RA, read off the image. "

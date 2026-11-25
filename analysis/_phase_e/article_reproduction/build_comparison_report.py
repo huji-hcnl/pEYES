@@ -162,9 +162,9 @@ def short(item: ci.Item) -> str:
 MARKS = [
     ("Unchanged", "ok", "no value differs."),
     ("Slight change", "info", f"Cohen's d moves by less than {ci.SLIGHT_D} and event counts by less than {ci.SLIGHT_PCT:g}%."),
-    ("Visible change", "warn", f"Cohen's d moves by {ci.SLIGHT_D} to {ci.SIGNIFICANT_D}, or event counts by {ci.SLIGHT_PCT:g}% to {ci.SIGNIFICANT_PCT:g}%."),
-    ("Significant change", "bad", "a statistical test changes significance, an effect changes sign, "
-                                 f"Cohen's d moves by more than {ci.SIGNIFICANT_D}, or event counts by more than {ci.SIGNIFICANT_PCT:g}%."),
+    ("Visible change", "warn", f"Cohen's d moves by {ci.SLIGHT_D} to {ci.LARGE_D}, or event counts by {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
+    ("Large change", "bad", "a statistical test changes significance, an effect changes sign, "
+                            f"Cohen's d moves by more than {ci.LARGE_D}, or event counts by more than {ci.LARGE_PCT:g}%."),
 ]
 
 # the quantities the published-code side is checked on, by the audit's item key
@@ -221,7 +221,8 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
             'and the updated pEYES v1.0 (right).</p>'
             f'{scope}{terms}<h3>How each item is marked</h3>'
             '<p class="note">The mark is the largest change the item shows between the published code and v1.0. Cohen\'s d is that change in standard '
-            'deviations (Cohen\'s h for proportions such as hit rates).</p>'
+            'deviations (Cohen\'s h for proportions such as hit rates). For the d&prime; figures (Fig. 4 to 6) it is computed on each detector\'s '
+            'per-recording d&prime; values, not on the d&prime; difference, which is in d&prime; units and quoted separately.</p>'
             f'<dl class="defs terms">{marks}</dl></section>')
 
 
@@ -342,12 +343,12 @@ def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, 
 
     methods = (f" {words.get(broken, f'{broken} sentences')} of the Methods text next to Table 3 would need new numbers, because the fixed "
                "angular-velocity calculation changes the velocities that table counts." if broken else "")
-    n_sig = counts["Significant change"]
-    by_effect = [it for it in items if it.verdict[0] == "Significant change" and it.effects and max(it.effects.values()) > ci.SIGNIFICANT_D]
-    reconcile = (f" {n_sig} of the {len(items)} items carry the significant-change mark only because a detector's values move by more than "
-                 f"{ci.SIGNIFICANT_D} in Cohen's d, not because a test changes." if none_changed and n_sig and len(by_effect) == n_sig else "")
+    n_large = counts["Large change"]
+    by_effect = [it for it in items if it.verdict[0] == "Large change" and it.effects and max(it.effects.values()) > ci.LARGE_D]
+    reconcile = (f" {n_large} of the {len(items)} items carry the large-change mark only because a detector's values move by more than "
+                 f"{ci.LARGE_D} in Cohen's d, not because a test changes." if none_changed and n_large and len(by_effect) == n_large else "")
     result_tiles = tiles([
-        ("Significant change", counts["Significant change"], f"of {len(items)} items"),
+        ("Large change", counts["Large change"], f"of {len(items)} items"),
         ("Visible change", counts["Visible change"], f"of {len(items)} items"),
         ("Slight change", counts["Slight change"], f"of {len(items)} items"),
         ("Unchanged", counts["Unchanged"], f"of {len(items)} items"),
@@ -358,7 +359,7 @@ def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, 
     ])
     summary = f"""
 <section id="summary"><h2>What changed</h2>
-<div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a significant change."}</b>
+<div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a large change."}</b>
 {"No test behind Fig. 2-6 changes significance, effect-size category or direction. " if none_changed else ""}What moves is detector-level: event counts, timing offsets, hit rates and
 d&prime; of individual detectors, and the velocity coverage in Table 3.{reconcile}{methods}</p></div>
 {result_tiles}
