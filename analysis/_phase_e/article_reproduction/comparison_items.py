@@ -1,17 +1,22 @@
 """
-The ten items of the comparison report (Table 1-4 and Fig. 1-6 of Nir & Deouell, 2026): for each one, the regenerated
-published-code side, the regenerated v1.0 side, a mark for how much changed, and a short summary of what changed and why.
-Everything is computed here from the audit's report bundle (lund2013_report_data.py) and from comparison_figures.py's
-numbers.json, so this report agrees with the audit by construction; nothing is typed in except the published article's own
-content (published_reference.py) and the static layout text of Table 3.
+The ten items of the comparison report (Table 1-4 and Fig. 1-6 of Nir & Deouell, 2026): for each one, the v1.0 side (the published
+side is the article's own figure or table, cropped from the PDF by the builder), a mark for how much changed, and a short summary of
+what changed and why. Everything is computed here from the audit's report bundle (lund2013_report_data.py) and from
+comparison_figures.py's numbers.json, so this report agrees with the audit by construction; nothing is typed in except the published
+article's own content (published_reference.py) and the static layout text of Table 3.
 
-Terms (the audit's "published" arm is called "published code" here, its "corrected" arm "v1.0"):
-    published       the article as published (the PDF): its figures, tables and values
-    published code  the released code, re-run (I-DT and I-DVT with D-10 undone so the arm matches what the article ran)
-    v1.0            every Phase E fix merged, the audit's "corrected" arm
+Terms:
+    published   the article as published (the PDF): its figures, tables and values
+    v1.0        every Phase E fix merged (the audit's "corrected" arm)
 
-Marks, by the largest percent change an item shows between published code and v1.0 (no effect sizes), measured on what the item shows:
-    relative change     event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), d' (Fig. 4 to 6)
+The published values the marks are measured against. The tables print their values (Table 1 marks, Table 2, 3 and 4 cells). A figure
+prints none of the numbers behind it, so for the figures the published value is the one the article's released code produces (the audit's
+"published" arm, which the audit checked against every statistic the article prints); the one place where a published figure was found
+not to match that code, the REMoDNaV panel of Fig. 6, is read off the figure instead (comparison_published_crops.read_fig6_remodnav).
+Where a difference from the published value is not v1.0's doing, the item's note says so; the audit has the detail.
+
+Marks, by the largest percent change an item shows between the published value and v1.0 (no effect sizes), measured on what the item shows:
+    relative change     counts (Table 2), event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), d' (Fig. 4 to 6)
     percentage points   hit rates (Table 4), coverage (Table 3)
     share of 5 samples  timing offsets and their spread (Table 4, Fig. 3); 5 samples is the tolerance of the article's boundary figures
     share of marks     the marks of Table 1 that change
@@ -29,8 +34,9 @@ from analysis._phase_e.article_reproduction import published_reference as pubref
 from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.report_style import DETECTOR_NAMES, esc, fnum, table, th
 
+AUDIT_URL = "https://claude.ai/artifact/WDyPzC3upEd6vsgY5dYBwk"
 DET = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-SLIGHT_PCT, LARGE_PCT = 20.0, 50.0             # percent change between the published code and v1.0
+SLIGHT_PCT, LARGE_PCT = 20.0, 50.0             # percent change between the published value and v1.0
 TIMING_WINDOW = 5                              # samples; the tolerance of the article's boundary figures (Fig. 4 to 6), the yardstick for timing offsets
 EM_COLUMNS = [("FIXATION", "FIX"), ("SACCADE", "SAC"), ("PSO", "PSO"), ("SMOOTH_PURSUIT", "SP"), ("BLINK", "BLI")]
 EM_NOUN = {"FIX": "fixation", "SAC": "saccade", "PSO": "PSO", "SP": "smooth-pursuit", "BLI": "blink"}
@@ -50,10 +56,10 @@ class Item:
     changed: str = ""                     # "What changed", one or two sentences (html); empty hides the text block
     why: str = ""                         # "Why", a short phrase (html)
     note: str = ""                        # html, shown under the item
-    left_html: Optional[str] = None       # a regenerated table; figures get their images from the builder
-    right_html: Optional[str] = None
-    peak: Tuple[float, str] = (0.0, "")                           # the largest percent change the item shows, and what it is (sets the mark)
+    right_html: Optional[str] = None      # the regenerated v1.0 table; figures get their images from the builder
+    peak: Tuple[float, str] = (0.0, "")                           # the largest percent change from the published value, and what it is (sets the mark)
     cells: Optional[Tuple[int, int, str]] = None                  # tables: (cells that change, cells shown, what a cell is)
+    outside_v1: bool = False              # part of the difference is not v1.0's: the published item disagrees with the article's own rows, figures or released code
 
 
 ########################################################################################################################
@@ -64,9 +70,13 @@ def name(det: str) -> str:
     return DETECTOR_NAMES.get(det, det)
 
 
-def names(dets: Sequence[str]) -> str:
-    items = [name(d) for d in dets]
+def names_of(items: Sequence[str]) -> str:
+    """ "A", "A and B", "A, B and C". """
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def names(dets: Sequence[str]) -> str:
+    return names_of([name(d) for d in dets])
 
 
 def sg(x: float, digits: int = 2) -> str:
@@ -79,8 +89,10 @@ def rel_change(a: float, b: float) -> float:
 
 
 def pct_text(pct: float) -> str:
-    """ "19%" from 10 up, "8.0%" below, so small changes keep a decimal. """
-    return f"{pct:.0f}%" if pct >= 9.95 else f"{pct:.1f}%"
+    """ "19%" from 10 up, "8.0%" below, so small changes keep a decimal; a value within half a point of a mark's threshold keeps its decimal too,
+    so that it does not read as sitting on the wrong side of it ("49.6%", not "50%", for a change that is not above 50%). """
+    near_threshold = any(abs(pct - t) < 0.5 for t in (SLIGHT_PCT, LARGE_PCT))
+    return f"{pct:.0f}%" if pct >= 9.95 and not near_threshold else f"{pct:.1f}%"
 
 
 def tests_for(bundle: dict, item_key: str, event: Optional[str] = None) -> List[dict]:
@@ -127,7 +139,7 @@ def move_summary(rows: Sequence[dict]) -> Tuple[Dict[str, float], Tuple[float, s
     for r in rows:
         moves[r["det"]] = max(moves.get(r["det"], 0.0), abs(r["pct"]))
     top = max(rows, key=lambda r: abs(r["pct"]), default=None)
-    return moves, ((abs(top["pct"]), f"{name(top['det'])}'s {top['what']}") if top else (0.0, ""))
+    return moves, ((abs(top["pct"]), f"{owner(top['det'])}'s {top['what']}") if top else (0.0, ""))
 
 
 def top_row(rows: Sequence[dict]) -> dict:
@@ -135,12 +147,35 @@ def top_row(rows: Sequence[dict]) -> dict:
     return max((r for r in rows if np.isfinite(r["pct"])), key=lambda r: abs(r["pct"]))
 
 
-def alignment_rows(cells: Sequence[dict], hit_rate: bool) -> List[dict]:
+def owner(det: str) -> str:
+    """ Whose value a row is: a detector's, the pooled detectors' (Fig. 6's "All Detectors"), or the second human annotator's. """
+    if det == "all":
+        return "All Detectors"
+    return name(det) if det in DET else "the second annotator"
+
+
+def audit_link(text: str = "the audit") -> str:
+    return f'<a href="{AUDIT_URL}" target="_blank" rel="noopener">{text}</a>'
+
+
+def published_triple(c: dict) -> Optional[dict]:
+    """ A Table 4 cell as published (hit rate in percent, RTO, RTD, one decimal) in the shape of an arm; None if the article has no such cell. """
+    if c["published"] is None:
+        return None
+    hit, rto, rtd = c["published"]
+    return {"hit_rate": hit / 100, "RTO": rto, "RTD": rtd}
+
+
+def alignment_rows(cells: Sequence[dict], hit_rate: bool, against_published: bool = False) -> List[dict]:
     """ Table 4 and Fig. 3 as move_summary rows: the timing offset (RTO) and its spread (RTD) in samples as a share of TIMING_WINDOW, and for
-    `hit_rate` the hit rate in percentage points. """
+    `hit_rate` the hit rate in percentage points. The change is v1.0 against the published-code arm, or, with `against_published`, against the
+    published Table 4 cell (rows of cells the article does not print are left out). """
     rows = []
     for c in cells:
-        a, b = c["arms"]["pub"], c["arms"]["new"]
+        a = published_triple(c) if against_published else c["arms"]["pub"]
+        b = c["arms"]["new"]
+        if a is None:
+            continue
         rows += [{"pct": 100 * abs(b[k] - a[k]) / TIMING_WINDOW, "det": c["detector"], "what": what}
                  for k, what in (("RTO", "timing offset"), ("RTD", "timing spread"))]
         if hit_rate:
@@ -161,41 +196,58 @@ def fmt_cov(v: float, published: float) -> str:
 # Table 1
 ########################################################################################################################
 
+def thin_marks(numbers: dict) -> List[tuple]:
+    """ Published Table 1 marks that the released code backs with fewer than three events, although the other detectors that carry the mark
+    typically produce ten or more (name in the table, event type, events with the released code, events with v1.0, median events of the others). """
+    then, now = numbers["pub"]["table1"]["event_counts"], numbers["new"]["table1"]["event_counts"]
+    found = []
+    for det, (published_name, _type, _ref, marks) in pubref.TABLE1.items():
+        for label, short_label in EM_COLUMNS:
+            peers = [then[d].get(label, 0) for d in pubref.TABLE1 if d != det and label in pubref.TABLE1[d][3]]
+            if label in marks and peers and then[det].get(label, 0) < 3 and np.median(peers) >= 10:
+                found.append((published_name, short_label, then[det].get(label, 0), now[det].get(label, 0), int(np.median(peers))))
+    return found
+
+
 def table1(numbers: dict) -> Item:
-    pub, new = numbers["pub"]["table1"], numbers["new"]["table1"]
+    new = numbers["new"]["table1"]
 
-    def present(arm: dict, det: str, label: str) -> bool:
-        return arm["event_counts"][det].get(label, 0) > 0
+    def events(det: str, label: str) -> int:
+        return new["event_counts"][det].get(label, 0)
 
-    diffs = [(det, short, label, pub["event_counts"][det].get(label, 0), new["event_counts"][det].get(label, 0))
-             for det in pubref.TABLE1 for label, short in EM_COLUMNS if present(pub, det, label) != present(new, det, label)]
+    diffs = [(det, short, label in marks, events(det, label)) for det, (_n, _t, _r, marks) in pubref.TABLE1.items()
+             for label, short in EM_COLUMNS if (label in marks) != (events(det, label) > 0)]
 
-    def render(side: str) -> str:
+    def render() -> str:
         rows = []
-        for det, (published_name, _type, ref, _marks) in pubref.TABLE1.items():
+        for det, (published_name, _type, ref, marks) in pubref.TABLE1.items():
             cells = []
             for label, _short in EM_COLUMNS:
-                p, n = present(pub, det, label), present(new, det, label)
-                moved = side == "right" and p != n
-                mark = "&#10003;" if (p if side == "left" else n) else ("&ndash;" if moved else "")
+                moved = (label in marks) != (events(det, label) > 0)
+                mark = "&#10003;" if events(det, label) > 0 else ("&ndash;" if moved else "")
                 cells.append(f'<td class="c{" hit" if moved else ""}">{mark}</td>')
             rows.append(f'<tr><td>{esc(published_name)}</td><td>{esc(new["threshold_type"][det])}</td><td class="ref">{esc(ref)}</td>{"".join(cells)}</tr>')
         headers = [th("Algorithm"), th("Threshold type"), th("Ref.")] + [th(s, "c") for _, s in EM_COLUMNS]
-        note = ('<p class="note">A check means the detector produced events of that type on the 20 image recordings.</p>' if side == "left"
-                else '<p class="note">The orange cell differs from the published code.</p>' if diffs else "")
+        note = ('<p class="note">A check means the detector produced events of that type on the 20 image recordings.'
+                + (" The orange cell differs from the published table." if diffs else "") + "</p>")
         return table(headers, rows) + note
 
-    def sentence(det: str, short: str, n_pub: int, n_new: int) -> str:
-        def count(n: int) -> str:
-            return "none" if n == 0 else f"{n} {EM_NOUN[short]} event{'s' if n != 1 else ''}"
-        return f"{name(det)}'s {short} mark: {count(n_pub)} with the published code, {count(n_new)} with v1.0."
+    def sentence(det: str, short: str, was_marked: bool, n_events: int) -> str:
+        noun = EM_NOUN[short]
+        if was_marked:
+            return f"{name(det)}'s {short} mark is published, but v1.0 detects no {noun} events with it on the 20 image recordings."
+        return (f"v1.0 detects {n_events} {noun} event{'s' if n_events != 1 else ''} with {name(det)} on the 20 image recordings, "
+                "which the published table does not mark.")
 
-    changed = " ".join(sentence(det, short, a, b) for det, short, _label, a, b in diffs) if diffs else "No mark changes."
+    changed = " ".join(sentence(*d) for d in diffs) if diffs else "No mark changes."
     n_marks = len(pubref.TABLE1) * len(EM_COLUMNS)
     share = 100 * len(diffs) / n_marks
+    thin = [f"With the authors' released code {esc(published_name)} detects {n_pub} {EM_NOUN[short]} event{'s' if n_pub != 1 else ''} on these recordings, against a "
+            f"median of {typical} for the other detectors that mark {EM_NOUN[short]}s, so the published mark was already thin. The cause is not known."
+            for published_name, short, n_pub, _n_new, typical in thin_marks(numbers)]
     return Item(
         "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed,
-        "Multiple implementation updates to the detectors.", left_html=render("left"), right_html=render("right"),
+        "Multiple implementation updates to the detectors.", " ".join(thin), right_html=render(),
         peak=(share, f"{len(diffs)} of {n_marks} marks"), cells=(len(diffs), n_marks, "marks"))
 
 
@@ -205,26 +257,58 @@ def table1(numbers: dict) -> Item:
 
 def table2(bundle: dict) -> Item:
     stim = {"all": "All", "image": "Image", "video": "Video", "moving_dot": "Moving dot"}
-    rows, last = [], None
+    rows, last, changes = [], None, []
+
+    def cell(mismatched: dict, key: str, text: str, digits: int) -> str:
+        m = mismatched.get(key)
+        if m is None:
+            return f'<td class="n">{text}</td>'
+        delta = m["regenerated"] - m["printed"]
+        small = f"{delta:+,.0f}".replace("-", "−") if digits == 0 else sg(delta, digits)
+        return f'<td class="n hit">{text}<small>{small}</small></td>'
+
     for r in bundle["table2"]["rows"]:
-        reg = r["regenerated"]
-        ev = reg["events"]["shipped_events"]
+        assert r["max_abs_diff_shipped_vs_corrected"] < 1e-9, "Table 2 is not expected to depend on the event constructor"
+        reg, mismatched = r["regenerated"], r["mismatched_cells"]
+        ev = reg["events"]["corrected_events"]
         first = stim[r["stimulus"]] if r["stimulus"] != last else ""
         last = r["stimulus"]
-        rows.append(
-            f'<tr class="{"sep" if first else ""}"><td>{first}</td><td>{esc(r["annotator"])}</td><td class="n">{int(reg["subjects"])}</td>'
-            f'<td class="n">{int(reg["sessions"])}</td><td class="n">{int(reg["samples"]):,}</td><td class="n">{int(ev["n_events"]):,}</td>'
-            + "".join(f'<td class="n">{fnum(v, 1)}</td>' for v in reg["pct_labels"])
-            + "".join(f'<td class="n">{fnum(v, 1)}</td>' for v in ev["pct_events"]) + "</tr>")
+        values = [("subjects", f"{int(reg['subjects'])}", 0), ("sessions", f"{int(reg['sessions'])}", 0), ("samples", f"{int(reg['samples']):,}", 0),
+                  ("events", f"{int(ev['n_events']):,}", 0)]
+        values += [(f"%labels {n}", fnum(v, 1), 1) for n, v in zip(("U/I", "FIX", "SAC", "PSO", "SP", "BLI"), reg["pct_labels"])]
+        values += [(f"%events {n}", fnum(v, 1), 1) for n, v in zip(("FIX", "SAC", "PSO", "SP", "BLI"), ev["pct_events"])]
+        rows.append(f'<tr class="{"sep" if first else ""}"><td>{first}</td><td>{esc(r["annotator"])}</td>'
+                    + "".join(cell(mismatched, key, text, digits) for key, text, digits in values) + "</tr>")
+        changes += [{"pct": rel_change(m["printed"], m["regenerated"]), "key": key, "stimulus": stim[r["stimulus"]], "annotator": r["annotator"],
+                     "printed": m["printed"], "regenerated": m["regenerated"]} for key, m in mismatched.items()]
+    n_values = len(bundle["table2"]["rows"]) * len(values)
     group = ('<tr class="grp"><th colspan="4"></th><th class="c" colspan="2"># Annotated</th><th class="c" colspan="6">% Labels</th>'
              '<th class="c" colspan="5">% Events</th></tr>')
     headers = ([th("Stimulus"), th("Annotator"), th("Subjects", "n"), th("Sessions", "n"), th("Samples", "n"), th("Events", "n")]
                + [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")])
-    html = table(headers, rows, classes="t2", group_row=group)
+    html = table(headers, rows, classes="t2", group_row=group) + (
+        '<p class="note">Orange cells differ from the published table; the small figure is the difference.</p>' if changes else "")
+    if not changes:
+        return Item("table2", "Table", 2, "Distribution of eye movement in the extended lund2013+ dataset", 5, verdict(changed=False),
+                    "Raw annotation statistics, independent of the detectors.", right_html=html, cells=(0, n_values, "values"))
+    top = max(changes, key=lambda c: abs(c["pct"]))
+    counts = [c for c in changes if c["key"] in ("subjects", "sessions", "samples", "events")]
+    percents = [c for c in changes if c not in counts]
+    changed = f"{len(changes)} of the {n_values} values differ from the published table. "
+    if counts:
+        changed += (f"The largest is the {top['key'][:-1]} count for {top['stimulus']} stimuli, {top['annotator']}: {top['printed']:,.0f} published, "
+                    f"{top['regenerated']:,.0f} regenerated. ")
+    if percents:
+        changed += f"The other {len(percents)} are percentages that differ by up to {max(abs(c['regenerated'] - c['printed']) for c in percents):.1f} points."
+    others = [r for r in bundle["table2"]["rows"] if r["stimulus"] != "all" and r["annotator"] == top["annotator"]]
+    parts = [r["published"][3] for r in others]
+    why = ("v1.0 leaves this table as it is: no detector is involved."
+           + (f" The published count is not the sum of that annotator's published rows ({' + '.join(f'{p:,}' for p in parts)} = {sum(parts):,})."
+              if top["stimulus"] == "All" and top["key"] == "events" and abs(sum(parts) - top["regenerated"]) < 0.5 else ""))
+    what = f"the {top['key'][:-1]} count for {top['stimulus']} stimuli, {top['annotator']}" if counts else f"a percentage ({top['key']})"
     return Item(
-        "table2", "Table", 2, "Distribution of eye movements in the extended lund2013+ dataset", 5, verdict(changed=False),
-        "Raw annotation statistics, independent of the detectors.", left_html=html, right_html=html,
-        cells=(0, len(bundle["table2"]["rows"]) * 15, "values"))
+        "table2", "Table", 2, "Distribution of eye movement in the extended lund2013+ dataset", 5, verdict(abs(top["pct"]), changed=True),
+        changed.strip(), changed.strip(), why, right_html=html, peak=(abs(top["pct"]), what), cells=(len(changes), n_values, "values"), outside_v1=True)
 
 
 ########################################################################################################################
@@ -244,10 +328,10 @@ TABLE3_CRITERIA = {      # as published; the thresholds are inputs and do not ch
 def table3(bundle: dict) -> Item:
     cells = {(c["event"], c["criterion"]): c for c in bundle["table3"]["published_cells"]}
 
-    def shown(c: dict, which: str) -> str:
-        return fmt_cov(c[which], c["published"])
+    def moved(c: dict) -> bool:
+        return fmt_cov(c["corrected"], c["published"]) != fmt_cov(c["published"], c["published"])
 
-    def render(side: str) -> str:
+    def render() -> str:
         rows = []
         for event, label in (("fixation", "Fixation"), ("saccade", "Saccade"), ("pso", "PSO"), ("blink", "Blink")):
             crit = "".join(f'<td class="crit">{TABLE3_CRITERIA[event][k]}</td>' for k, _ in TABLE3_COLUMNS)
@@ -256,26 +340,26 @@ def table3(bundle: dict) -> Item:
                 c = cells.get((event, key))
                 if c is None:
                     cov.append('<td class="n">N/A</td>')
-                elif side == "right" and shown(c, "corrected") != shown(c, "shipped"):
-                    cov.append(f'<td class="n hit">{shown(c, "corrected")}<small>{sg(c["delta_pp"], 1)} pp</small></td>')
+                elif moved(c):
+                    cov.append(f'<td class="n hit">{fmt_cov(c["corrected"], c["published"])}<small>{sg(c["corrected"] - c["published"], 1)} pp</small></td>')
                 else:
-                    cov.append(f'<td class="n">{shown(c, "shipped" if side == "left" else "corrected")}</td>')
+                    cov.append(f'<td class="n">{fmt_cov(c["corrected"], c["published"])}</td>')
             rows.append(f'<tr class="sep"><td>{label}</td><td class="k">criterion</td>{crit}</tr><tr><td></td><td class="k">coverage</td>{"".join(cov)}</tr>')
         headers = [th("Event type"), th(""), *[th(t, "n") for _, t in TABLE3_COLUMNS]]
-        note = '<p class="note">Orange cells move; the small figure is the change in percentage points.</p>' if side == "right" else ""
+        note = '<p class="note">Orange cells differ from the published table; the small figure is the change in percentage points.</p>'
         return table(headers, rows, classes="t3") + note
 
-    moved = [c for c in bundle["table3"]["published_cells"] if shown(c, "corrected") != shown(c, "shipped")]
-    top = max(moved, key=lambda c: abs(c["delta_pp"]), default=None)
-    max_pp = abs(top["delta_pp"]) if top else 0.0
-    velocity_only = all(c["criterion"] in ("peak_velocity", "min_velocity") for c in moved)
-    changed = (f"{len(moved)} of the {len(cells)} coverage cells move" + (", all velocity-based" if velocity_only else "")
+    changed_cells = [c for c in cells.values() if moved(c)]
+    top = max(changed_cells, key=lambda c: abs(c["corrected"] - c["published"]), default=None)
+    max_pp = abs(top["corrected"] - top["published"]) if top else 0.0
+    velocity_only = all(c["criterion"] in ("peak_velocity", "min_velocity") for c in changed_cells)
+    changed = (f"{len(changed_cells)} of the {len(cells)} coverage cells move" + (", all velocity-based" if velocity_only else "")
                + f", by up to {max_pp:.1f} percentage points.")
     what = f"the {top['event']} {top['criterion'].replace('_', ' ')} coverage" if top else ""
     return Item(
         "table3", "Table", 3, "Percentage of ground-truth events satisfying the default thresholds", 7,
-        verdict(max_pp, changed=bool(moved)), changed, changed, "A fixed implementation for calculating angular velocities.",
-        left_html=render("left"), right_html=render("right"), peak=(max_pp, what), cells=(len(moved), len(cells), "cells"))
+        verdict(max_pp, changed=bool(changed_cells)), changed, changed, "A fixed implementation for calculating angular velocities.",
+        right_html=render(), peak=(max_pp, what), cells=(len(changed_cells), len(cells), "cells"))
 
 
 ########################################################################################################################
@@ -293,7 +377,7 @@ def table4(bundle: dict) -> Item:
     by = {(c["gt"], c["event"], c["channel"], c["detector"]): c for c in cells}
     metrics = (("hit_rate", 100, TINT_FULL["hit"]), ("RTO", 1, TINT_FULL["RTO"]), ("RTD", 1, TINT_FULL["RTD"]))
 
-    def render(side: str) -> str:
+    def render() -> str:
         group_row = '<tr class="grp"><th colspan="2"></th>' + "".join(
             f'<th class="c" colspan="3">{e.title()} {ch}</th>' for e, ch in GROUPS) + "</tr>"
         headers = [th("GT"), th("Detector")] + [th(x, "n") for _ in GROUPS for x in ("Hit rate", "RTO", "RTD")]
@@ -308,62 +392,61 @@ def table4(bundle: dict) -> Item:
                     if not c or not c["arms"].get("new"):
                         tds += ['<td class="n">n/a</td>'] * 3
                         continue
-                    a, b = c["arms"]["pub"], c["arms"]["new"]
-                    sa, sb = _shown(a), _shown(b)
+                    b, published = c["arms"]["new"], c["published"]
+                    sb = _shown(b)
                     for j, (metric, mult, scale) in enumerate(metrics):
                         suffix = "%" if j == 0 else ""
-                        if side == "left":
-                            in_article = c["published"][j] if c["published"] is not None else None
-                            small = (f'<small class="pr">&dagger;{fnum(in_article + 0.0, 1)}</small>' if in_article is not None and in_article != sa[j] else "")
-                            tds.append(f'<td class="n">{fnum(sa[j] + 0.0, 1)}{suffix}{small}</td>')
-                        elif sb[j] != sa[j] and not human:
-                            strength = min(1.0, abs(b[metric] * mult - a[metric] * mult) / scale) * 42
+                        if published is not None and sb[j] != published[j]:
+                            strength = min(1.0, abs(b[metric] * mult - published[j]) / scale) * 42
                             style = f' style="background:color-mix(in srgb, var(--new) {strength:.0f}%, transparent)"' if strength > 2 else ""
-                            tds.append(f'<td class="n"{style}>{fnum(sb[j] + 0.0, 1)}{suffix}<small>{sg(round(sb[j] - sa[j], 1) + 0.0, 1)}</small></td>')
+                            tds.append(f'<td class="n"{style}>{fnum(sb[j] + 0.0, 1)}{suffix}<small>{sg(round(sb[j] - published[j], 1) + 0.0, 1)}</small></td>')
                         else:
                             tds.append(f'<td class="n">{fnum(sb[j] + 0.0, 1)}{suffix}</td>')
                 rows.append(f'<tr class="{"human " if human else ""}{"sep" if i == 0 else ""}">' + "".join(tds) + "</tr>")
-        note = ('<p class="note">RTO and RTD in samples. A small orange figure with a dagger is the value published in the article, where it differs '
-                'from the published code.</p>' if side == "left" else
-                '<p class="note">Tinted cells differ from the published code; the small figure is the change (points for hit rate, '
-                'samples for RTO and RTD).</p>')
+        note = ('<p class="note">RTO and RTD in samples. Tinted cells differ from the published table; the small figure is the change '
+                '(points for hit rate, samples for RTO and RTD).</p>')
         return table(headers, rows, classes="t4", group_row=group_row) + note
 
-    comparable = [c for c in cells if c["arms"].get("pub") and c["arms"].get("new") and c["detector"] not in ("RA", "MN")]
-    n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["pub"])[j] != _shown(c["arms"]["new"])[j])
-    moves, peak = move_summary(alignment_rows(comparable, hit_rate=True))
+    comparable = [c for c in cells if c["published"] is not None and c["arms"].get("new")]
+    n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["new"])[j] != c["published"][j])
+    _, peak = move_summary(alignment_rows(comparable, hit_rate=True, against_published=True))
+    # what v1.0 itself moves (against the released code), which is what the "Why" names
+    moves, _ = move_summary(alignment_rows([c for c in comparable if c["detector"] in DET and c["arms"].get("pub")], hit_rate=True))
 
     def hit_move(c: dict) -> float:
-        return 100 * (c["arms"]["new"]["hit_rate"] - c["arms"]["pub"]["hit_rate"])
+        return 100 * c["arms"]["new"]["hit_rate"] - c["published"][0]
 
     def rto_move(c: dict) -> float:
-        return c["arms"]["new"]["RTO"] - c["arms"]["pub"]["RTO"]
+        return c["arms"]["new"]["RTO"] - c["published"][1]
 
     top_hit, top_rto = max(comparable, key=lambda c: abs(hit_move(c))), max(comparable, key=lambda c: abs(rto_move(c)))
     hit_text = f"hit rates up to {fnum(abs(hit_move(top_hit)), 0)} points {'lower' if hit_move(top_hit) < 0 else 'higher'}"
     rto_text = f"timing offsets up to {fnum(abs(rto_move(top_rto)), 1)} samples"
-    largest = (f"{name(top_hit['detector'])}'s ({hit_text}, {rto_text})" if top_hit["detector"] == top_rto["detector"]
-               else f"{name(top_hit['detector'])}'s {hit_text} and {name(top_rto['detector'])}'s {rto_text}")
-    changed = f"{n_changed} of the {3 * len(comparable)} detector values change. The largest moves are {largest}."
-    published_cells = [c for c in cells if c["published"] is not None and c["arms"].get("pub")]
-    differing = [c for c in published_cells if any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
+    largest = (f"{owner(top_hit['detector'])}'s ({hit_text}, {rto_text})" if top_hit["detector"] == top_rto["detector"]
+               else f"{owner(top_hit['detector'])}'s {hit_text} and {owner(top_rto['detector'])}'s {rto_text}")
+    changed = f"{n_changed} of the {3 * len(comparable)} values differ from the published table. The largest differences are {largest}."
+    # where the article itself parts from the authors' released code (the audit has the cells)
+    differing = [c for c in comparable if c["arms"].get("pub") and any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
-    assert (len(differing), len(published_cells)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)), \
-        "Table 4 published-vs-code count disagrees with the audit"
-    committed = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["exact_ok"] is not None]
+    assert (len(differing), len(comparable)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)), \
+        "Table 4 published-vs-released-code count disagrees with the audit"
     by_det: Dict[str, int] = {}
     for c in differing:
         by_det[c["detector"]] = by_det.get(c["detector"], 0) + 1
     lead = max(by_det, key=by_det.get)
-    mostly = f", {by_det[lead]} of them {name(lead)}'s" if by_det[lead] >= 0.4 * len(differing) and lead not in ("RA", "MN") else ""
-    note = (f"The published table differs from the published code in {len(differing)} of {len(published_cells)} cells{mostly}. The published code "
-            f"reproduces the authors' own committed output in {sum(1 for k in committed if k['exact_ok'])} of {len(committed)} cells, "
-            "so the published table does not match the authors' own output either. The cause is not known.")
+    mostly = f" ({by_det[lead]} of them {owner(lead)}'s)" if by_det[lead] >= 0.4 * len(differing) else ""
+    flipped = [c for c in comparable if min(abs(c["published"][1]), abs(c["arms"]["new"]["RTO"])) >= 0.5
+               and np.sign(c["published"][1]) != np.sign(c["arms"]["new"]["RTO"])]
+    flips = "".join(
+        f" The published {owner(c['detector'])} {c['event']}-{c['channel']} timing offset for GT {c['gt']} ({fnum(c['published'][1], 1)}) has the opposite sign of "
+        f"the regenerated one ({sg(c['arms']['new']['RTO'], 1)})." for c in flipped)
+    note = (f"{len(differing)} of the {len(comparable)} published cells{mostly} already differ from the output of the authors' own released code, so part of "
+            f"what differs here is not v1.0's; see {audit_link()}. The cause is not known.{flips}")
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
         verdict(peak[0], changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")),
-        changed, changed, why_updates(moves), note, left_html=render("left"), right_html=render("right"), peak=peak,
-        cells=(n_changed, 3 * len(comparable), "values"))
+        changed, changed, why_updates({d: v for d, v in moves.items() if d in DET}), note, right_html=render(), peak=peak,
+        cells=(n_changed, 3 * len(comparable), "values"), outside_v1=bool(differing))
 
 
 def fig3(bundle: dict) -> Item:
@@ -465,35 +548,55 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
 # Fig. 6
 ########################################################################################################################
 
-def fig6(bundle: dict, numbers: dict) -> Item:
+def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, float]]]) -> Item:
+    """ Fig. 6. `published` holds the median dots of the published figure (comparison_published_crops.read_fig6_medians); they are the
+    reference, and v1.0's medians (the pooled "All Detectors" dots from the Wilcoxon tests behind the figure) are measured against them. """
     pub, new = numbers["pub"]["fig6_saccade"], numbers["new"]["fig6_saccade"]
-    rows = []
+    tests = tests_for(bundle, "Fig. 6 / Appendix L3", event="saccade")
+    pooled = {r["gt"]: r["arms"]["new"] for r in tests}
+    rows, fix_rows = [], []
     for gt in ("RA", "MN"):
         for boundary in ("onset", "offset"):
-            for d in DET:
-                a, b = pub[gt][boundary][d]["median"], new[gt][boundary][d]["median"]
-                rows.append({"pct": rel_change(a, b), "det": d, "what": f"median d&prime; (GT {gt}, {boundary}s)",
-                             "where": f"GT {gt}, {boundary}s", "values": f"{a:.2f} to {b:.2f}"})
-    moves, peak = move_summary(rows)
-    top = top_row(rows)
-    tests = tests_for(bundle, "Fig. 6 / Appendix L3", event="saccade")
+            for d in DET + ["all"]:
+                b = pooled[gt][f"median_{boundary}"] if d == "all" else new[gt][boundary][d]["median"]
+                a = published[gt][boundary][d]
+                rows.append({"pct": rel_change(a, b), "det": d, "what": f"median d&prime; (GT {gt}, {boundary}s)", "where": f"GT {gt}, {boundary}s",
+                             "values": f"{a:.2f} to {b:.2f}"})
+                if d in DET:
+                    fix_rows.append({"pct": rel_change(pub[gt][boundary][d]["median"], b), "det": d, "what": ""})
+    moves, _ = move_summary(fix_rows)
+    _, peak = move_summary(rows)
+    top = {k: top_row([r for r in rows if keep(r["det"])]) for k, keep in (
+        ("remodnav", lambda d: d == "remodnav"), ("all", lambda d: d == "all"), ("rest", lambda d: d not in ("remodnav", "all")))}
+
+    def higher(r: dict) -> str:
+        return "higher" if r["pct"] > 0 else "lower"
+
     all_sig = all(r["arms"][a]["p"] < 0.001 for r in tests for a in ("pub", "new"))
-    changed = (f"Median d&prime; changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['where']}: {top['values']}). "
-               "The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
-    medians = [pub["RA"][b]["remodnav"]["median"] for b in ("onset", "offset")]
-    means = [numbers["pub"]["fig4_5_boundary_RA"]["saccade"][b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
-    note = ("The REMoDNaV panel of the published Fig. 6 shows median d&prime; of about 2.4 (onsets) and 1.0 (offsets) for GT RA, read off the image. "
-            f"The published code gives {fnum(medians[0], 1)} and {fnum(medians[1], 1)}. The published Fig. 5, which shows the same detector and boundaries "
-            f"as means ({fnum(means[0], 1)} and {fnum(means[1], 1)}), and the authors' committed notebook output agree with the code. The cause is not known.")
+    changed = (f"Median d&prime; is {higher(top['remodnav'])} than published for REMoDNaV (by up to {pct_text(abs(top['remodnav']['pct']))}, "
+               f"{top['remodnav']['where']}: {top['remodnav']['values']}) and for the pooled All Detectors dots (up to {pct_text(abs(top['all']['pct']))}), "
+               f"and changes by up to {pct_text(abs(top['rest']['pct']))} for the other detectors ({name(top['rest']['det'])}, {top['rest']['where']}: "
+               f"{top['rest']['values']}). The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
+    l3 = pubref.ONSET_OFFSET_WILCOXON[("lund2013", "saccade")]["RA"]               # (N pairs, median onset d', median offset d', W) as printed in Appendix L3
+    fig5 = numbers["pub"]["fig4_5_boundary_RA"]["saccade"]
+    means = [fig5[b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
+    dots = {d: [published["RA"][b][d] for b in ("onset", "offset")] for d in ("remodnav", "all")}
+    note = (f"The published figure disagrees with the article in two places. Its REMoDNaV panel shows medians of about {fnum(dots['remodnav'][0], 1)} and "
+            f"{fnum(dots['remodnav'][1], 1)} for GT RA (read off the figure), where the article's own Fig. 5 shows the same detector's saccade d&prime; at the "
+            f"same boundaries as means of about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its All Detectors dots show {fnum(dots['all'][0], 1)} and "
+            f"{fnum(dots['all'][1], 1)}, where Appendix L3 prints {l3[1]} and {l3[2]}. The authors' released code gives the Fig. 5 and Appendix L3 values, and v1.0 "
+            "leaves REMoDNaV unchanged. The cause is not known.")
+    off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
+                   for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
         "fig6", "Figure", 6, "Detection sensitivity index (d&prime;) for saccade onsets and offsets", 13,
-        verdict(peak[0], tests=tests), changed, changed, why_updates(moves), note, peak=peak)
+        verdict(peak[0], tests=tests), changed, changed, why_updates(moves), note, peak=peak, outside_v1=off_code)
 
 
 ########################################################################################################################
 
-def build_items(bundle: dict, numbers: dict) -> List[Item]:
+def build_items(bundle: dict, numbers: dict, published_fig6: Dict[str, Dict[str, Dict[str, float]]]) -> List[Item]:
     items = {i.key: i for i in (table1(numbers), fig1(bundle), table2(bundle), table3(bundle), fig2(bundle, numbers), fig3(bundle), table4(bundle),
-                                boundary_item(bundle, numbers, "fixation"), boundary_item(bundle, numbers, "saccade"), fig6(bundle, numbers))}
+                                boundary_item(bundle, numbers, "fixation"), boundary_item(bundle, numbers, "saccade"), fig6(bundle, numbers, published_fig6))}
     order = ["table1", "fig1", "table2", "table3", "fig2", "fig3", "table4", "fig4", "fig5", "fig6"]       # the article's order
     return [items[k] for k in order]
