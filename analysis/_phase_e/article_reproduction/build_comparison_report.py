@@ -1,12 +1,12 @@
 """
 Builds the mid-level comparison report: the six figures and four tables of the article's main text (Nir & Deouell, 2026),
 each regenerated with the published code (left) and with the Phase E fixes merged, "pEYES v1.0" (right), with what changed
-and why, and a check of the published-code side against the printed article. One self-contained page.
+and why, and a check of the published-code side against the published article. One self-contained page.
 
 Inputs (all produced earlier, none recomputed here):
     --bundle     the audit's lund2013 report bundle (lund2013_report_data.py); defaults to the one under PEYES_ANALYSIS_BASE_DIR
     --figures    comparison_figures.py's output directory (pub/figN.png, new/figN.png, numbers.json)
-    --published  comparison_published_crops.py's output directory (figN.png, tableN.png): the printed originals, shown collapsed
+    --published  comparison_published_crops.py's output directory (figN.png, tableN.png): the published figures and tables, shown collapsed
 
 Run (shared venv, PYTHONPATH at this worktree, PEYES_ANALYSIS_BASE_DIR at the pipeline caches):
     python -m analysis._phase_e.article_reproduction.build_comparison_report --figures <dir> --published <dir> --out <report.html>
@@ -36,7 +36,7 @@ DESCRIPTION = ("The six figures and four tables of Nir and Deouell (2026) regene
 AUDIT_URL = "https://claude.ai/artifact/WDyPzC3upEd6vsgY5dYBwk"
 IMAGE_WIDTH = 1700
 
-# layout: a wide page with a sticky index bar; every item is a two-column [printed | v1.0] pair
+# layout: a wide page with a sticky index bar; every item is a two-column [published code | v1.0] pair
 EXTRA_CSS = """
 :root{--plate:#FFFFFF}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
@@ -85,11 +85,11 @@ section.item .caveat{border-left:3px solid var(--warn);background:var(--warn-bg)
 .terms{margin:8px 0 4px;max-width:96ch}
 .terms dt{white-space:nowrap}
 .terms dd b{color:var(--ink)}
-details.printed .inner{padding:10px 12px 14px}
-.printed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.printed-grid figure{margin:0;min-width:0}
-.printed-grid figcaption{font-size:12px;color:var(--muted);margin-top:4px}
-.printed-grid .plate{background:var(--plate);border:1px solid var(--rule)}
+details.originals .inner{padding:10px 12px 14px}
+.originals-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.originals-grid figure{margin:0;min-width:0}
+.originals-grid figcaption{font-size:12px;color:var(--muted);margin-top:4px}
+.originals-grid .plate{background:var(--plate);border:1px solid var(--rule)}
 .scorecard td:first-child{white-space:nowrap;font-weight:600}
 .scorecard td a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--rule)}
 .scorecard td a:hover{border-bottom-color:var(--new)}
@@ -98,7 +98,7 @@ details.printed .inner{padding:10px 12px 14px}
 @media (max-width:1100px){.facts.about{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:1000px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){
-  .cmp,.read,.printed-grid{grid-template-columns:minmax(0,1fr)}
+  .cmp,.read,.originals-grid{grid-template-columns:minmax(0,1fr)}
   header.top h1{font-size:28px}
 }
 @media (max-width:520px){.facts,.facts.about{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -161,10 +161,10 @@ def short(item: ci.Item) -> str:
 
 MARKS = [
     ("Unchanged", "ok", "no value differs."),
-    ("Slight change", "info", f"Cohen's d moves by less than {ci.SLIGHT_D} and event counts by less than {ci.SLIGHT_PCT:g}%."),
-    ("Visible change", "warn", f"Cohen's d moves by {ci.SLIGHT_D} to {ci.LARGE_D}, or event counts by {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
+    ("Slight change", "info", f"Cohen's d moves by less than {ci.SLIGHT_D} and percent changes are below {ci.SLIGHT_PCT:g}%."),
+    ("Visible change", "warn", f"Cohen's d moves by {ci.SLIGHT_D} to {ci.LARGE_D}, or percent changes are {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
     ("Large change", "bad", "a statistical test changes significance, an effect changes sign, "
-                            f"Cohen's d moves by more than {ci.LARGE_D}, or event counts by more than {ci.LARGE_PCT:g}%."),
+                            f"Cohen's d moves by more than {ci.LARGE_D}, or percent changes are above {ci.LARGE_PCT:g}%."),
 ]
 
 # the quantities the published-code side is checked on, by the audit's item key
@@ -212,17 +212,20 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
         ("Recordings", int(image["sessions"]), f"Lund2013 images, {int(image['samples']):,} samples"),
         ("Human raters", 2, "RA and MN"),
     ], "about")
-    terms = ('<dl class="defs terms"><dt>Printed</dt><dd>the article as published</dd>'
-             f'<dt>Published code</dt><dd>the released code, re-run (the <a href="{AUDIT_URL}" target="_blank" rel="noopener">audit</a>\'s "published" arm)</dd>'
+    terms = ('<dl class="defs terms"><dt>Published</dt><dd>a figure, table or value as it appears in the article</dd>'
+             '<dt>Published code</dt><dd>the released code, re-run (the audit\'s "published" arm)</dd>'
              '<dt>v1.0</dt><dd>every Phase E fix merged (the audit\'s "corrected" arm)</dd></dl>')
     marks = "".join(f"<dt>{chip(mark, kind)}</dt><dd>{text}</dd>" for mark, kind, text in MARKS)
     return ('<section id="about"><h2>About this report</h2>'
             '<p class="lede">Each figure and table of the main article (appendices excluded) is regenerated using the published code (left) '
-            'and the updated pEYES v1.0 (right).</p>'
+            'and the updated pEYES v1.0 (right). For a comprehensive and detailed audit of the differences, including the appendices, see the '
+            f'<a href="{AUDIT_URL}" target="_blank" rel="noopener">pEYES Result Audit</a>.</p>'
             f'{scope}{terms}<h3>How each item is marked</h3>'
-            '<p class="note">The mark is the largest change the item shows between the published code and v1.0. Cohen\'s d is that change in standard '
-            'deviations (Cohen\'s h for proportions such as hit rates). For the d&prime; figures (Fig. 4 to 6) it is computed on each detector\'s '
-            'per-recording d&prime; values, not on the d&prime; difference, which is in d&prime; units and quoted separately.</p>'
+            '<p class="note">The mark is the largest change the item shows between the published code and v1.0, on the item\'s own scale. '
+            'Cohen\'s d (in standard deviations) is used for distributions and per-recording values; for the d&prime; figures (Fig. 4 to 6) it is '
+            'computed on each detector\'s per-recording d&prime; values, not on the d&prime; difference, which is in d&prime; units and quoted '
+            'separately. A percent change is used for event counts, for hit rates and coverage (in percentage points) and for timing offsets '
+            f'(in samples, as a share of the {ci.MATCH_WINDOW}-sample matching window of Table 4 and Fig. 3).</p>'
             f'<dl class="defs terms">{marks}</dl></section>')
 
 
@@ -245,8 +248,8 @@ def checks_table(bundle: dict) -> str:
     for item_key, label in CHECKED:
         recs = checked_records(bundle, item_key)
         rows.append(f'<tr><td>{label}</td><td class="c">{ratio(recs, "printed_ok")}</td><td class="c">{ratio(recs, "exact_ok")}</td></tr>')
-    return table([th("Quantity behind the item"), th("Published code equals the printed value", "c"),
-                  th("Published code equals the authors' committed output", "c")], rows)
+    return table([th("Quantity behind the item"), th("Published code matches the published value", "c"),
+                  th("Published code matches the authors' committed output", "c")], rows)
 
 
 def committed_agreement(bundle: dict) -> Tuple[int, int]:
@@ -261,29 +264,29 @@ def residual_values(bundle: dict) -> List[dict]:
 
 
 def thin_marks(numbers: dict) -> List[tuple]:
-    """ Printed Table 1 marks that the published code backs with fewer than three events, although the other detectors that carry the mark
-    typically produce ten or more (printed name, event type, events with the published code, events with v1.0, median events of the others). """
+    """ Published Table 1 marks that the published code backs with fewer than three events, although the other detectors that carry the mark
+    typically produce ten or more (name in the table, event type, events with the published code, events with v1.0, median events of the others). """
     then, now = numbers["pub"]["table1"]["event_counts"], numbers["new"]["table1"]["event_counts"]
     found = []
-    for det, (printed_name, _type, _ref, marks) in pubref.TABLE1.items():
+    for det, (published_name, _type, _ref, marks) in pubref.TABLE1.items():
         for label, short_label in ci.EM_COLUMNS:
             peers = [then[d].get(label, 0) for d in pubref.TABLE1 if d != det and label in pubref.TABLE1[d][3]]
             if label in marks and peers and then[det].get(label, 0) < 3 and np.median(peers) >= 10:
-                found.append((printed_name, short_label, then[det].get(label, 0), now[det].get(label, 0), int(np.median(peers))))
+                found.append((published_name, short_label, then[det].get(label, 0), now[det].get(label, 0), int(np.median(peers))))
     return found
 
 
 def baseline_notes(bundle: dict, numbers: dict, items: List[ci.Item]) -> str:
-    """ Where the printed article and the published code differ, and what is known about the cause. """
+    """ Where the published article and the published code differ, and what is known about the cause. """
     notes = []
     then = numbers["pub"]["table1"]["event_counts"]
     n_marks = len(pubref.TABLE1) * len(ci.EM_COLUMNS)
     off = [(det, label) for det, (_n, _t, _r, marks) in pubref.TABLE1.items() for label, _s in ci.EM_COLUMNS if (label in marks) != (then[det].get(label, 0) > 0)]
-    table1 = [f"All {n_marks} printed marks match what the published code produced" if not off
-              else f"{n_marks - len(off)} of the {n_marks} printed marks match what the published code produced"]
-    for printed_name, short_label, n_pub, n_new, typical in thin_marks(numbers):
+    table1 = [f"All {n_marks} marks in the published table match what the published code produced" if not off
+              else f"{n_marks - len(off)} of the {n_marks} marks in the published table match what the published code produced"]
+    for published_name, short_label, n_pub, n_new, typical in thin_marks(numbers):
         noun = ci.EM_NOUN[short_label]
-        table1.append(f"{esc(printed_name)}'s {noun} mark rests on {n_pub} {noun} event{'s' if n_pub != 1 else ''} in the 20 image recordings "
+        table1.append(f"{esc(published_name)}'s {noun} mark rests on {n_pub} {noun} event{'s' if n_pub != 1 else ''} in the 20 image recordings "
                       f"(v1.0: {n_new}), against a median of {typical} for the other detectors that mark {noun}s. The cause is not known")
     notes.append("<b>Table 1.</b> " + ". ".join(table1) + ".")
     d2 = {(r["measure_key"], r["gt"]): r for r in bundle["omnibus"] if r["item"] == "Fig. 2 / Appendix D2"}
@@ -293,8 +296,8 @@ def baseline_notes(bundle: dict, numbers: dict, items: List[ci.Item]) -> str:
     if differ:
         rest = len(differ) - len(swapped)
         cause = "all of them" if not rest else f"{len(swapped)} of them"
-        notes.append(f"<b>Fig. 2.</b> {len(differ)} of the {len(d2)} printed Q values differ from the code, {cause} because the article's Appendix D2 "
-                     "prints the MCC and 1-NLD columns transposed" + (f", and {rest} for a reason not found." if rest else "."))
+        notes.append(f"<b>Fig. 2.</b> {len(differ)} of the {len(d2)} published Q values differ from the code, {cause} because the article's Appendix D2 "
+                     "lists the MCC and 1-NLD columns transposed" + (f", and {rest} for a reason not found." if rest else "."))
     for key, label in (("table4", "Table 4"), ("fig6", "Fig. 6")):
         item = next(it for it in items if it.key == key)
         if item.note:
@@ -311,12 +314,12 @@ def baseline_notes(bundle: dict, numbers: dict, items: List[ci.Item]) -> str:
     return '<ul class="findings">' + "".join(f"<li>{n}</li>" for n in notes) + "</ul>"
 
 
-def printed_originals(items: List[ci.Item], published_dir: str) -> str:
+def published_originals(items: List[ci.Item], published_dir: str) -> str:
     figures = "".join(
-        f'<figure><div class="plate">{zoom_img(os.path.join(published_dir, f"{it.key}.png"), f"{short(it)} as printed in the article")}</div>'
+        f'<figure><div class="plate">{zoom_img(os.path.join(published_dir, f"{it.key}.png"), f"{short(it)} as published in the article")}</div>'
         f"<figcaption>{short(it)}, p. {it.page}</figcaption></figure>" for it in items)
-    return (f'<details class="printed"><summary>Printed originals of the ten items</summary><div class="inner">'
-            f'<div class="printed-grid">{figures}</div></div></details>')
+    return (f'<details class="originals"><summary>Published figures and tables, as in the article</summary><div class="inner">'
+            f'<div class="originals-grid">{figures}</div></div></details>')
 
 
 def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, figures_dir: str, commit: str) -> str:
@@ -369,26 +372,26 @@ d&prime; of individual detectors, and the velocity coverage in Table 3.{reconcil
 
     agree, total = committed_agreement(bundle)
     checks = f"""
-<section id="checks"><h2>Published code against the printed article</h2>
+<section id="checks"><h2>Published code against the published article</h2>
 <p class="lede">The published-code side is the released code, run again. It reproduces the authors' own committed notebook output in {agree} of {total} checked
-quantities, yet the printed article differs from that same code in the places below. Where the two disagree, the released code is the reference, as in the audit.
+quantities, yet the published article differs from that same code in the places below. Where the two disagree, the released code is the reference, as in the audit.
 None of these differences involves v1.0.</p>
 {checks_table(bundle)}
 <h3>What the differences are</h3>
 {baseline_notes(bundle, numbers, items)}
-{printed_originals(items, published_dir)}
+{published_originals(items, published_dir)}
 </section>"""
 
     method = f"""
 <section id="method"><h2>How this was made</h2>
 <dl class="defs">
-<dt>Printed originals</dt><dd>Cropped from rendered pages of the published PDF (<code>comparison_render_pdf.ps1</code>, <code>comparison_published_crops.py</code>) and kept, collapsed, in the section above.</dd>
+<dt>Published figures and tables</dt><dd>Cropped from rendered pages of the published PDF (<code>comparison_render_pdf.ps1</code>, <code>comparison_published_crops.py</code>) and kept, collapsed, in the section above.</dd>
 <dt>Figures</dt><dd>The cells of <code>analysis/_article_results/lund2013/detector_analysis/fig1</code> to <code>fig6</code> that draw each figure, executed unchanged (<code>comparison_figures.py</code>);
 the cells that load data are replaced by each arm's cached data. Images are written through headless Chrome because kaleido cannot start in this environment. One adapter applies Fig. 1's
 detector colors by name: <code>feature_comparison</code> has parsed its <code>colors</code> keys as event labels since 0.2.0 (V-15), so the notebook's call would otherwise recolor the figure.</dd>
-<dt>Tables</dt><dd>Tables 2 to 4 are the audit bundle's values (the same code as <code>label_distribution</code>, <code>event-features</code> and <code>fig3</code>), laid out as printed.
+<dt>Tables</dt><dd>Tables 2 to 4 are the audit bundle's values (the same code as <code>label_distribution</code>, <code>event-features</code> and <code>fig3</code>), laid out as published.
 Table 1 is read from the detector classes (threshold type) and from the events each detector produced on the 20 image recordings.</dd>
-<dt>Effect sizes</dt><dd>Cohen's d (pooled SD) and h, as in the audit. For figures, d compares each detector's per-recording values between the two sides.</dd>
+<dt>Effect sizes</dt><dd>Cohen's d (pooled SD), as in the audit. For figures, d compares each detector's per-recording values between the two sides.</dd>
 <dt>Environment</dt><dd>The pipelines ran under the floor-pinned dependencies (numpy 1.26.4, pandas 2.2.3, scipy 1.11.4), because NH still crashes under current scipy (#35); the figures and this page were built
 under the shared environment with plotly 7.0.0. Code state: <code>{esc(commit)}</code>.</dd>
 <dt>Not reproduced</dt><dd>The appendices, the HFC dataset, the MN versions of the figures, and the post-hoc tables behind the text's claims about significantly distinct detector subsets, which the audit
@@ -400,7 +403,7 @@ re-examines (A-17).</dd>
 <header class="top"><h1>{esc(TITLE)}</h1><p>{esc(DESCRIPTION)}</p>
 <div class="meta"><span>{datetime.date.today().isoformat()}</span><span>peyes {esc(commit)}</span><span>Lund2013-image</span><span>7 detectors</span><span>published code vs v1.0</span></div></header>"""
     nav = (f'<nav class="topnav" aria-label="Sections"><a href="#about">About</a><a href="#summary">What changed</a>{nav_items}'
-           '<a href="#checks">Printed vs published code</a><a href="#method">Method</a></nav>')
+           '<a href="#checks">Code vs published article</a><a href="#method">Method</a></nav>')
     return (f'<title>{esc(TITLE)}</title><meta name="claude:viewport-fit-sides" content="cover">{FONTS_LINK}<style>{CSS}{EXTRA_CSS}</style>'
             f'<div class="page">{header}{nav}<main>{about_section(items, bundle, len(rows))}{summary}{sections}{checks}{method}</main>'
             f'<footer>Generated by analysis/_phase_e/article_reproduction/build_comparison_report.py.</footer></div><script>{ZOOM_JS}</script>')

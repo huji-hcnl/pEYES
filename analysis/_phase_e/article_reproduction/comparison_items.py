@@ -2,20 +2,22 @@
 The ten items of the comparison report (Table 1-4 and Fig. 1-6 of Nir & Deouell, 2026): for each one, the regenerated
 published-code side, the regenerated v1.0 side, a mark for how much changed, and a short summary of what changed and why.
 Everything is computed here from the audit's report bundle (lund2013_report_data.py) and from comparison_figures.py's
-numbers.json, so this report agrees with the audit by construction; nothing is typed in except the printed article's own
+numbers.json, so this report agrees with the audit by construction; nothing is typed in except the published article's own
 content (published_reference.py) and the static layout text of Table 3.
 
 Terms (the audit's "published" arm is called "published code" here, its "corrected" arm "v1.0"):
-    printed         the article as published (the PDF)
+    published       the article as published (the PDF): its figures, tables and values
     published code  the released code, re-run (I-DT and I-DVT with D-10 undone so the arm matches what the article ran)
     v1.0            every Phase E fix merged, the audit's "corrected" arm
 
-Marks, by the largest change an item shows between published code and v1.0 (d is Cohen's d, h for proportions; for the d' figures
-d is computed on each detector's per-recording d' values, never on the d' difference itself):
+Marks, by the largest change an item shows between published code and v1.0, each measured on the item's own scale: Cohen's d for
+distributions and per-recording values (for the d' figures on each detector's per-recording d' values, never on the d' difference itself),
+and a percent change for event counts, proportions (hit rates, coverage: percentage points) and timing offsets (samples, as a share of the
+matching window of Table 4 and Fig. 3):
     Unchanged           no value differs
-    Slight change       d below 0.1 and event counts below 10%
-    Visible change      d from 0.1 to 0.5 or event counts from 10% to 25%
-    Large change        a statistical test changes significance, an effect changes sign, d above 0.5 or event counts above 25%
+    Slight change       d below 0.2 and percent changes below 20%
+    Visible change      d from 0.2 to 0.7 or percent changes from 20% to 50%
+    Large change        a statistical test changes significance, an effect changes sign, d above 0.7 or percent changes above 50%
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -27,8 +29,9 @@ from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.report_style import DETECTOR_NAMES, esc, fnum, table, th
 
 DET = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-SLIGHT_D, LARGE_D = 0.1, 0.5                   # Cohen's d (h for proportions) between the published code and v1.0
-SLIGHT_PCT, LARGE_PCT = 10.0, 25.0             # relative change of an event count shown in an item
+SLIGHT_D, LARGE_D = 0.2, 0.7                   # Cohen's d between the published code and v1.0
+SLIGHT_PCT, LARGE_PCT = 20.0, 50.0             # percent change of an event count, a proportion (points) or a timing offset (share of the window)
+MATCH_WINDOW = 20                              # samples; matches farther apart than this are not hits in Table 4 and Fig. 3 (the notebooks' MATCHING_THRESHOLD)
 EM_COLUMNS = [("FIXATION", "FIX"), ("SACCADE", "SAC"), ("PSO", "PSO"), ("SMOOTH_PURSUIT", "SP"), ("BLINK", "BLI")]
 EM_NOUN = {"FIX": "fixation", "SAC": "saccade", "PSO": "PSO", "SP": "smooth-pursuit", "BLI": "blink"}
 GROUPS = [("fixation", "onset"), ("fixation", "offset"), ("saccade", "onset"), ("saccade", "offset")]
@@ -41,7 +44,7 @@ class Item:
     kind: str                             # Figure | Table
     number: int
     title: str
-    page: int                             # page of the printed article
+    page: int                             # page of the published article
     verdict: Tuple[str, str]              # (mark, chip kind)
     summary: str                          # one line for the scorecard
     changed: str = ""                     # "What changed", one or two sentences (html); empty hides the text block
@@ -49,7 +52,7 @@ class Item:
     note: str = ""                        # html, shown under the item
     left_html: Optional[str] = None       # a regenerated table; figures get their images from the builder
     right_html: Optional[str] = None
-    effects: Dict[str, float] = field(default_factory=dict)      # per detector: the largest |d| or |h| between the arms
+    effects: Dict[str, float] = field(default_factory=dict)      # per detector: the largest |Cohen's d| between the arms (d-based items only)
     cells: Optional[Tuple[int, int, str]] = None                  # tables: (cells that change, cells shown, what a cell is)
 
 
@@ -86,43 +89,45 @@ def posthoc_p(result: dict, a: str, b: str) -> float:
     return min(ps) if ps else float("nan")
 
 
-def verdict(max_effect: float = 0.0, max_count_pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = (),
+def verdict(max_effect: float = 0.0, max_pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = (),
             sign_change: bool = False) -> Tuple[str, str]:
+    """ The mark of an item: its largest Cohen's d (`max_effect`) and its largest percent change (`max_pct`). """
     large = (any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or sign_change
-             or (np.isfinite(max_effect) and max_effect > LARGE_D) or max_count_pct > LARGE_PCT)
+             or (np.isfinite(max_effect) and max_effect > LARGE_D) or max_pct > LARGE_PCT)
     if large:
         return "Large change", "bad"
     if not changed:
         return "Unchanged", "ok"
-    if (np.isfinite(max_effect) and max_effect >= SLIGHT_D) or max_count_pct >= SLIGHT_PCT:
+    if (np.isfinite(max_effect) and max_effect >= SLIGHT_D) or max_pct >= SLIGHT_PCT:
         return "Visible change", "warn"
     return "Slight change", "info"
 
 
-def why_updates(effects: Dict[str, float]) -> str:
-    """ "Updated implementations of ..." with the detectors that move noticeably (d of 0.1 or more; the largest mover alone when
-    none does). """
-    finite = {d: v for d, v in effects.items() if np.isfinite(v) and v > 0}
+def why_updates(moves: Dict[str, float], floor: float = SLIGHT_D) -> str:
+    """ "Updated implementations of ..." with the detectors that move noticeably: at least `floor` (a Cohen's d by default; pass 0 for
+    percent moves) and at least a third as much as the largest mover (the largest mover alone when none reaches the floor). """
+    finite = {d: v for d, v in moves.items() if np.isfinite(v) and v > 0}
     if not finite:
         return "Updated detector implementations."
     ranked = sorted(finite.items(), key=lambda kv: -kv[1])
-    movers = [d for d, v in ranked if v >= SLIGHT_D] or [ranked[0][0]]
+    movers = [d for d, v in ranked if v >= max(floor, ranked[0][1] / 3)] or [ranked[0][0]]
     if len(movers) <= 4:
         return f"Updated implementations of {names(movers)}."
     return f"Updated implementations of several detectors, mostly {names(movers[:2])}."
 
 
-def cell_effect(cell: dict) -> float:
-    """ The larger of a Table 4 cell's two effect sizes between the arms: Cohen's h for the hit rate, Cohen's d for RTO. """
-    d = cell["change"]["RTO_d"]
-    return max(abs(cell["change"]["hit_rate_h"]), abs(d) if np.isfinite(d) else 0.0)
-
-
-def detector_effects(cells: Sequence[dict]) -> Dict[str, float]:
-    effects: Dict[str, float] = {}
+def alignment_movement(cells: Sequence[dict], hit_rate: bool) -> Dict[str, float]:
+    """ Per detector, the largest change between the arms in the units Table 4 and Fig. 3 are read in, as a percentage: the timing offset
+    (RTO) and its spread (RTD) in samples as a share of the matching window, and for `hit_rate` the hit rate in percentage points. """
+    moves: Dict[str, float] = {}
     for c in cells:
-        effects[c["detector"]] = max(effects.get(c["detector"], 0.0), cell_effect(c))
-    return effects
+        a, b = c["arms"]["pub"], c["arms"]["new"]
+        shifts = [abs(b[k] - a[k]) for k in ("RTO", "RTD") if np.isfinite(b[k]) and np.isfinite(a[k])]
+        pct = 100 * max(shifts, default=0.0) / MATCH_WINDOW
+        if hit_rate:
+            pct = max(pct, 100 * abs(b["hit_rate"] - a["hit_rate"]))
+        moves[c["detector"]] = max(moves.get(c["detector"], 0.0), pct)
+    return moves
 
 
 def effect_clause(effects: Dict[str, float], mover: str) -> str:
@@ -132,12 +137,12 @@ def effect_clause(effects: Dict[str, float], mover: str) -> str:
     return f"Cohen's d of the per-recording d&prime; values is at most {effects[lead]:.2f}" + ("" if lead == mover else f" ({name(lead)})")
 
 
-def fmt_cov(v: float, printed: float) -> str:
-    """ A Table 3 coverage at the precision its printed counterpart has: one decimal where the article prints one (97.2, 92.5),
+def fmt_cov(v: float, published: float) -> str:
+    """ A Table 3 coverage at the precision its published counterpart has: one decimal where the article gives one (97.2, 92.5),
     none for 100, otherwise two. """
-    if abs(printed - round(printed)) < 1e-9:
+    if abs(published - round(published)) < 1e-9:
         return f"{v:.0f}%"
-    decimals = 1 if abs(printed * 10 - round(printed * 10)) < 1e-9 else 2
+    decimals = 1 if abs(published * 10 - round(published * 10)) < 1e-9 else 2
     return f"{v:.{decimals}f}%"
 
 
@@ -156,14 +161,14 @@ def table1(numbers: dict) -> Item:
 
     def render(side: str) -> str:
         rows = []
-        for det, (printed_name, _type, ref, _marks) in pubref.TABLE1.items():
+        for det, (published_name, _type, ref, _marks) in pubref.TABLE1.items():
             cells = []
             for label, _short in EM_COLUMNS:
                 p, n = present(pub, det, label), present(new, det, label)
                 moved = side == "right" and p != n
                 mark = "&#10003;" if (p if side == "left" else n) else ("&ndash;" if moved else "")
                 cells.append(f'<td class="c{" hit" if moved else ""}">{mark}</td>')
-            rows.append(f'<tr><td>{esc(printed_name)}</td><td>{esc(new["threshold_type"][det])}</td><td class="ref">{esc(ref)}</td>{"".join(cells)}</tr>')
+            rows.append(f'<tr><td>{esc(published_name)}</td><td>{esc(new["threshold_type"][det])}</td><td class="ref">{esc(ref)}</td>{"".join(cells)}</tr>')
         headers = [th("Algorithm"), th("Threshold type"), th("Ref.")] + [th(s, "c") for _, s in EM_COLUMNS]
         note = ('<p class="note">A check means the detector produced events of that type on the 20 image recordings.</p>' if side == "left"
                 else '<p class="note">The orange cell differs from the published code.</p>' if diffs else "")
@@ -215,7 +220,7 @@ def table2(bundle: dict) -> Item:
 
 TABLE3_COLUMNS = [("duration", "Duration (ms)"), ("dispersion", "Dispersion (&deg;)"), ("peak_velocity", "Max. velocity (&deg;/s)"),
                   ("min_velocity", "Min. velocity (&deg;/s)")]
-TABLE3_CRITERIA = {      # as printed; the thresholds are inputs and do not change
+TABLE3_CRITERIA = {      # as published; the thresholds are inputs and do not change
     "fixation": {"duration": "55 &le; <i>dur.</i> &le; 2500", "dispersion": "<i>disp.</i> &le; 2.7", "peak_velocity": "<i>v<sub>max</sub></i> &le; 45", "min_velocity": "N/A"},
     "saccade": {"duration": "10 &le; <i>dur.</i> &le; 200", "dispersion": "2.7 &le; <i>disp.</i>", "peak_velocity": "45 &le; <i>v<sub>max</sub></i> &le; 1000", "min_velocity": "45 &le; <i>v<sub>min</sub></i>"},
     "pso": {"duration": "4 &le; <i>dur.</i> &le; 40", "dispersion": "N/A", "peak_velocity": "N/A", "min_velocity": "N/A"},
@@ -248,14 +253,13 @@ def table3(bundle: dict) -> Item:
         return table(headers, rows, classes="t3") + note
 
     moved = [c for c in bundle["table3"]["published_cells"] if shown(c, "corrected") != shown(c, "shipped")]
-    max_h = max((abs(c["h"]) for c in moved), default=0.0)
     max_pp = max((abs(c["delta_pp"]) for c in moved), default=0.0)
     velocity_only = all(c["criterion"] in ("peak_velocity", "min_velocity") for c in moved)
     changed = (f"{len(moved)} of the {len(cells)} coverage cells move" + (", all velocity-based" if velocity_only else "")
-               + f" (by up to {max_pp:.1f} percentage points; Cohen's h up to {max_h:.2f}).")
+               + f", by up to {max_pp:.1f} percentage points.")
     return Item(
         "table3", "Table", 3, "Percentage of ground-truth events satisfying the default thresholds", 7,
-        verdict(max_h, changed=bool(moved)), changed, changed, "A fixed implementation for calculating angular velocities.",
+        verdict(max_pct=max_pp, changed=bool(moved)), changed, changed, "A fixed implementation for calculating angular velocities.",
         left_html=render("left"), right_html=render("right"), cells=(len(moved), len(cells), "cells"))
 
 
@@ -294,8 +298,8 @@ def table4(bundle: dict) -> Item:
                     for j, (metric, mult, scale) in enumerate(metrics):
                         suffix = "%" if j == 0 else ""
                         if side == "left":
-                            printed = c["published"][j] if c["published"] is not None else None
-                            small = (f'<small class="pr">&dagger;{fnum(printed + 0.0, 1)}</small>' if printed is not None and printed != sa[j] else "")
+                            in_article = c["published"][j] if c["published"] is not None else None
+                            small = (f'<small class="pr">&dagger;{fnum(in_article + 0.0, 1)}</small>' if in_article is not None and in_article != sa[j] else "")
                             tds.append(f'<td class="n">{fnum(sa[j] + 0.0, 1)}{suffix}{small}</td>')
                         elif sb[j] != sa[j] and not human:
                             strength = min(1.0, abs(b[metric] * mult - a[metric] * mult) / scale) * 42
@@ -304,7 +308,7 @@ def table4(bundle: dict) -> Item:
                         else:
                             tds.append(f'<td class="n">{fnum(sb[j] + 0.0, 1)}{suffix}</td>')
                 rows.append(f'<tr class="{"human " if human else ""}{"sep" if i == 0 else ""}">' + "".join(tds) + "</tr>")
-        note = ('<p class="note">RTO and RTD in samples. A small orange figure with a dagger is the value printed in the article, where it differs '
+        note = ('<p class="note">RTO and RTD in samples. A small orange figure with a dagger is the value published in the article, where it differs '
                 'from the published code.</p>' if side == "left" else
                 '<p class="note">Tinted cells differ from the published code; the small figure is the change (points for hit rate, '
                 'samples for RTO and RTD).</p>')
@@ -312,9 +316,7 @@ def table4(bundle: dict) -> Item:
 
     comparable = [c for c in cells if c["arms"].get("pub") and c["arms"].get("new") and c["detector"] not in ("RA", "MN")]
     n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["pub"])[j] != _shown(c["arms"]["new"])[j])
-    effects = detector_effects(comparable)
-    n_visible = sum(1 for c in comparable if SLIGHT_D <= cell_effect(c) <= LARGE_D)
-    n_large = sum(1 for c in comparable if cell_effect(c) > LARGE_D)
+    movement = alignment_movement(comparable, hit_rate=True)
 
     def hit_move(c: dict) -> float:
         return 100 * (c["arms"]["new"]["hit_rate"] - c["arms"]["pub"]["hit_rate"])
@@ -327,28 +329,26 @@ def table4(bundle: dict) -> Item:
     rto_text = f"timing offsets up to {fnum(abs(rto_move(top_rto)), 1)} samples"
     largest = (f"{name(top_hit['detector'])}'s ({hit_text}, {rto_text})" if top_hit["detector"] == top_rto["detector"]
                else f"{name(top_hit['detector'])}'s {hit_text} and {name(top_rto['detector'])}'s {rto_text}")
-    beyond = f", {n_large} by more" if n_large else ", none by more"
-    changed = (f"{n_changed} of the {3 * len(comparable)} detector values change. The largest moves are {largest}; "
-               f"{n_visible} of {len(comparable)} cells move by Cohen's d of {SLIGHT_D} to {LARGE_D}{beyond}.")
-    printed_cells = [c for c in cells if c["published"] is not None and c["arms"].get("pub")]
-    differing = [c for c in printed_cells if any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
+    changed = f"{n_changed} of the {3 * len(comparable)} detector values change. The largest moves are {largest}."
+    published_cells = [c for c in cells if c["published"] is not None and c["arms"].get("pub")]
+    differing = [c for c in published_cells if any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
-    assert (len(differing), len(printed_cells)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)), \
-        "Table 4 printed-vs-code count disagrees with the audit"
+    assert (len(differing), len(published_cells)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)), \
+        "Table 4 published-vs-code count disagrees with the audit"
     committed = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["exact_ok"] is not None]
     by_det: Dict[str, int] = {}
     for c in differing:
         by_det[c["detector"]] = by_det.get(c["detector"], 0) + 1
     lead = max(by_det, key=by_det.get)
     mostly = f", {by_det[lead]} of them {name(lead)}'s" if by_det[lead] >= 0.4 * len(differing) and lead not in ("RA", "MN") else ""
-    note = (f"The printed table differs from the published code in {len(differing)} of {len(printed_cells)} cells{mostly}. The published code "
+    note = (f"The published table differs from the published code in {len(differing)} of {len(published_cells)} cells{mostly}. The published code "
             f"reproduces the authors' own committed output in {sum(1 for k in committed if k['exact_ok'])} of {len(committed)} cells, "
-            "so the printed table does not match the authors' own output either. The cause is not known.")
+            "so the published table does not match the authors' own output either. The cause is not known.")
     sign_change = any(c["change"]["RTO_sign_change"] for c in comparable)
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
-        verdict(max(effects.values()), changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"), sign_change=sign_change),
-        changed, changed, why_updates(effects), note, left_html=render("left"), right_html=render("right"), effects=effects,
+        verdict(max_pct=max(movement.values()), changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"), sign_change=sign_change),
+        changed, changed, why_updates(movement, floor=0.0), note, left_html=render("left"), right_html=render("right"),
         cells=(n_changed, 3 * len(comparable), "values"))
 
 
@@ -357,14 +357,15 @@ def fig3(bundle: dict) -> Item:
              and c["detector"] in DET and c["arms"].get("pub") and c["arms"].get("new")]
     max_rto = max(abs(c["arms"]["new"]["RTO"] - c["arms"]["pub"]["RTO"]) for c in cells)
     max_rtd = max(abs(c["arms"]["new"]["RTD"] - c["arms"]["pub"]["RTD"]) for c in cells)
-    effects = detector_effects(cells)
-    changed =(f"Mean timing offsets (RTO) and their spread (RTD) each shift by up to {max_rto:.1f} samples." if f"{max_rto:.1f}" == f"{max_rtd:.1f}"
-               else f"Mean timing offsets (RTO) shift by up to {max_rto:.1f} samples and their spread (RTD) by up to {max_rtd:.1f}.")
+    movement = alignment_movement(cells, hit_rate=False)
+    share = f"{max(movement.values()):.0f}% of the {MATCH_WINDOW}-sample matching window"
+    changed = (f"Mean timing offsets (RTO) and their spread (RTD) each shift by up to {max_rto:.1f} samples, {share}." if f"{max_rto:.1f}" == f"{max_rtd:.1f}"
+               else f"Mean timing offsets (RTO) shift by up to {max_rto:.1f} samples and their spread (RTD) by up to {max_rtd:.1f}, at most {share}.")
     return Item(
         "fig3", "Figure", 3, "Distribution of temporal misalignments relative to RA's boundaries", 9,
-        verdict(max(effects.values()), tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"),
+        verdict(max_pct=max(movement.values()), tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"),
                 sign_change=any(c["change"]["RTO_sign_change"] for c in cells)),
-        changed, changed, why_updates(effects), effects=effects)
+        changed, changed, why_updates(movement, floor=0.0))
 
 
 ########################################################################################################################
@@ -382,7 +383,7 @@ def fig1(bundle: dict) -> Item:
     max_pct = abs(top["pct"])
     max_d = max(max(abs(r["dur_d"]), abs(r["amp_d"])) for r in rows)
     effects: Dict[str, float] = {}
-    movement: Dict[str, float] = {}         # for naming the detectors that move: a count change of 10% weighs like d = 0.1
+    movement: Dict[str, float] = {}         # for naming the detectors that move: a count change of 20% weighs like d = 0.2
     for r in rows:
         d = max(abs(r["dur_d"]), abs(r["amp_d"]))
         effects[r["det"]] = max(effects.get(r["det"], 0.0), d)
@@ -471,8 +472,8 @@ def fig6(bundle: dict, numbers: dict) -> Item:
                "The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
     medians = [pub["RA"][b]["remodnav"]["median"] for b in ("onset", "offset")]
     means = [numbers["pub"]["fig4_5_boundary_RA"]["saccade"][b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
-    note = ("The REMoDNaV panel of the printed Fig. 6 shows median d&prime; of about 2.4 (onsets) and 1.0 (offsets) for GT RA, read off the image. "
-            f"The published code gives {fnum(medians[0], 1)} and {fnum(medians[1], 1)}. The printed Fig. 5, which shows the same detector and boundaries "
+    note = ("The REMoDNaV panel of the published Fig. 6 shows median d&prime; of about 2.4 (onsets) and 1.0 (offsets) for GT RA, read off the image. "
+            f"The published code gives {fnum(medians[0], 1)} and {fnum(medians[1], 1)}. The published Fig. 5, which shows the same detector and boundaries "
             f"as means ({fnum(means[0], 1)} and {fnum(means[1], 1)}), and the authors' committed notebook output agree with the code. The cause is not known.")
     return Item(
         "fig6", "Figure", 6, "Detection sensitivity index (d&prime;) for saccade onsets and offsets", 13,
