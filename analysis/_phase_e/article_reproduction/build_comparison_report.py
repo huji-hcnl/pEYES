@@ -161,10 +161,9 @@ def short(item: ci.Item) -> str:
 
 MARKS = [
     ("Unchanged", "ok", "no value differs."),
-    ("Slight change", "info", f"Cohen's d moves by less than {ci.SLIGHT_D} and percent changes are below {ci.SLIGHT_PCT:g}%."),
-    ("Visible change", "warn", f"Cohen's d moves by {ci.SLIGHT_D} to {ci.LARGE_D}, or percent changes are {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
-    ("Large change", "bad", "a statistical test changes significance, an effect changes sign, "
-                            f"Cohen's d moves by more than {ci.LARGE_D}, or percent changes are above {ci.LARGE_PCT:g}%."),
+    ("Slight change", "info", f"the largest change is below {ci.SLIGHT_PCT:g}%."),
+    ("Visible change", "warn", f"the largest change is {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
+    ("Large change", "bad", f"the largest change is above {ci.LARGE_PCT:g}%, or a statistical test changes significance or direction."),
 ]
 
 # the quantities the published-code side is checked on, by the audit's item key
@@ -193,7 +192,9 @@ def item_section(item: ci.Item, figures_dir: str) -> str:
 
 
 def scorecard(items: List[ci.Item]) -> str:
-    rows = [f'<tr><td><a href="#{anchor(it)}">{short(it)}</a></td><td class="c">{chip(*it.verdict)}</td><td>{it.summary}</td></tr>' for it in items]
+    """ One row per item: its mark, with the largest change that sets it underneath. """
+    rows = [f'<tr><td><a href="#{anchor(it)}">{short(it)}</a></td><td class="c">{chip(*it.verdict)}'
+            f'{f"<small>{ci.pct_text(it.peak[0])}</small>" if it.peak[0] > 0 else ""}</td><td>{it.summary}</td></tr>' for it in items]
     return table([th("Item"), th("Change"), th("What changed")], rows, classes="scorecard wrap")
 
 
@@ -215,18 +216,20 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
     terms = ('<dl class="defs terms"><dt>Published</dt><dd>a figure, table or value as it appears in the article</dd>'
              '<dt>Published code</dt><dd>the released code, re-run (the audit\'s "published" arm)</dd>'
              '<dt>v1.0</dt><dd>every Phase E fix merged (the audit\'s "corrected" arm)</dd></dl>')
+    measures = ('<dl class="defs terms"><dt>Relative change</dt><dd>event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), '
+                'd&prime; (Fig. 4 to 6)</dd>'
+                '<dt>Percentage points</dt><dd>hit rates (Table 4), coverage (Table 3)</dd>'
+                f'<dt>Share of {ci.TIMING_WINDOW} samples</dt><dd>timing offsets and their spread (Table 4, Fig. 3); {ci.TIMING_WINDOW} samples is the '
+                'tolerance of the article\'s boundary figures (Fig. 4 to 6)</dd>'
+                '<dt>Share of marks</dt><dd>the marks of Table 1 that change</dd></dl>')
     marks = "".join(f"<dt>{chip(mark, kind)}</dt><dd>{text}</dd>" for mark, kind, text in MARKS)
     return ('<section id="about"><h2>About this report</h2>'
             '<p class="lede">Each figure and table of the main article (appendices excluded) is regenerated using the published code (left) '
             'and the updated pEYES v1.0 (right). For a comprehensive and detailed audit of the differences, including the appendices, see the '
             f'<a href="{AUDIT_URL}" target="_blank" rel="noopener">pEYES Result Audit</a>.</p>'
             f'{scope}{terms}<h3>How each item is marked</h3>'
-            '<p class="note">The mark is the largest change the item shows between the published code and v1.0, on the item\'s own scale. '
-            'Cohen\'s d (in standard deviations) is used for distributions and per-recording values; for the d&prime; figures (Fig. 4 to 6) it is '
-            'computed on each detector\'s per-recording d&prime; values, not on the d&prime; difference, which is in d&prime; units and quoted '
-            'separately. A percent change is used for event counts, for hit rates and coverage (in percentage points) and for timing offsets '
-            f'(in samples, as a share of the {ci.MATCH_WINDOW}-sample matching window of Table 4 and Fig. 3).</p>'
-            f'<dl class="defs terms">{marks}</dl></section>')
+            '<p class="note">The mark is the largest percent change the item shows between the published code and v1.0, measured on what the item shows:</p>'
+            f'{measures}<dl class="defs terms">{marks}</dl></section>')
 
 
 def checked_records(bundle: dict, item_key: str) -> List[dict]:
@@ -337,7 +340,7 @@ def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, 
                          != max(r["arms"]["new"]["mean_ranks"], key=r["arms"]["new"]["mean_ranks"].get))
     changed_tables = [it for it in items if it.cells and it.cells[0] > 0]
     n_tables = sum(1 for it in items if it.kind == "Table")
-    best = max(((v, det, it) for it in items for det, v in it.effects.items() if np.isfinite(v)), key=lambda t: t[0])
+    best = max(items, key=lambda it: it.peak[0])
     broken = sum(1 for s in bundle["table3"]["text_statements"] if abs(s["corrected"] - s["shipped"]) > 0.005)
     words = {1: "One sentence", 2: "Two sentences", 3: "Three sentences"}
     none_changed = not (flips or shifts or signs)
@@ -346,10 +349,6 @@ def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, 
 
     methods = (f" {words.get(broken, f'{broken} sentences')} of the Methods text next to Table 3 would need new numbers, because the fixed "
                "angular-velocity calculation changes the velocities that table counts." if broken else "")
-    n_large = counts["Large change"]
-    by_effect = [it for it in items if it.verdict[0] == "Large change" and it.effects and max(it.effects.values()) > ci.LARGE_D]
-    reconcile = (f" {n_large} of the {len(items)} items carry the large-change mark only because a detector's values move by more than "
-                 f"{ci.LARGE_D} in Cohen's d, not because a test changes." if none_changed and n_large and len(by_effect) == n_large else "")
     result_tiles = tiles([
         ("Large change", counts["Large change"], f"of {len(items)} items"),
         ("Visible change", counts["Visible change"], f"of {len(items)} items"),
@@ -358,13 +357,13 @@ def page(items: List[ci.Item], bundle: dict, numbers: dict, published_dir: str, 
         ("Tests changing significance", flips, f"of {len(rows)}; {shifts} change effect-size band, {signs} change direction"),
         ("Top-ranked detector changes", f"{leader_changes} of {len(friedman)}", "Friedman tests in which the top-ranked detector differs between the two sides"),
         ("Tables that change", f"{len(changed_tables)} of {n_tables}", " &middot; ".join(f"{short(it)}: {it.cells[0]} of {it.cells[1]} {it.cells[2]}" for it in changed_tables)),
-        ("Largest effect", f"d = {best[0]:.2f}", f"{ci.name(best[1])} in {short(best[2])}"),
+        ("Largest change", ci.pct_text(best.peak[0]), f"{best.peak[1]} in {short(best)}"),
     ])
     summary = f"""
 <section id="summary"><h2>What changed</h2>
 <div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a large change."}</b>
 {"No test behind Fig. 2-6 changes significance, effect-size category or direction. " if none_changed else ""}What moves is detector-level: event counts, timing offsets, hit rates and
-d&prime; of individual detectors, and the velocity coverage in Table 3.{reconcile}{methods}</p></div>
+d&prime; of individual detectors, and the velocity coverage in Table 3.{methods}</p></div>
 {result_tiles}
 <h3>Item by item</h3>
 {scorecard(items)}
@@ -391,7 +390,7 @@ the cells that load data are replaced by each arm's cached data. Images are writ
 detector colors by name: <code>feature_comparison</code> has parsed its <code>colors</code> keys as event labels since 0.2.0 (V-15), so the notebook's call would otherwise recolor the figure.</dd>
 <dt>Tables</dt><dd>Tables 2 to 4 are the audit bundle's values (the same code as <code>label_distribution</code>, <code>event-features</code> and <code>fig3</code>), laid out as published.
 Table 1 is read from the detector classes (threshold type) and from the events each detector produced on the 20 image recordings.</dd>
-<dt>Effect sizes</dt><dd>Cohen's d (pooled SD), as in the audit. For figures, d compares each detector's per-recording values between the two sides.</dd>
+<dt>Marks</dt><dd>Each item's largest percent change between the two sides, measured as described under About. The statistical tests are the audit's, compared between the two sides for significance, direction and effect-size band.</dd>
 <dt>Environment</dt><dd>The pipelines ran under the floor-pinned dependencies (numpy 1.26.4, pandas 2.2.3, scipy 1.11.4), because NH still crashes under current scipy (#35); the figures and this page were built
 under the shared environment with plotly 7.0.0. Code state: <code>{esc(commit)}</code>.</dd>
 <dt>Not reproduced</dt><dd>The appendices, the HFC dataset, the MN versions of the figures, and the post-hoc tables behind the text's claims about significantly distinct detector subsets, which the audit

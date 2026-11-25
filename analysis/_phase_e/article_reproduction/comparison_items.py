@@ -10,16 +10,17 @@ Terms (the audit's "published" arm is called "published code" here, its "correct
     published code  the released code, re-run (I-DT and I-DVT with D-10 undone so the arm matches what the article ran)
     v1.0            every Phase E fix merged, the audit's "corrected" arm
 
-Marks, by the largest change an item shows between published code and v1.0, each measured on the item's own scale: Cohen's d for
-distributions and per-recording values (for the d' figures on each detector's per-recording d' values, never on the d' difference itself),
-and a percent change for event counts, proportions (hit rates, coverage: percentage points) and timing offsets (samples, as a share of the
-matching window of Table 4 and Fig. 3):
+Marks, by the largest percent change an item shows between published code and v1.0 (no effect sizes), measured on what the item shows:
+    relative change     event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), d' (Fig. 4 to 6)
+    percentage points   hit rates (Table 4), coverage (Table 3)
+    share of 5 samples  timing offsets and their spread (Table 4, Fig. 3); 5 samples is the tolerance of the article's boundary figures
+    share of marks     the marks of Table 1 that change
     Unchanged           no value differs
-    Slight change       d below 0.2 and percent changes below 20%
-    Visible change      d from 0.2 to 0.7 or percent changes from 20% to 50%
-    Large change        a statistical test changes significance, an effect changes sign, d above 0.7 or percent changes above 50%
+    Slight change       largest change below 20%
+    Visible change      largest change from 20% to 50%
+    Large change        largest change above 50%, or a statistical test changes significance or direction
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -29,9 +30,8 @@ from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.report_style import DETECTOR_NAMES, esc, fnum, table, th
 
 DET = ["ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav"]
-SLIGHT_D, LARGE_D = 0.2, 0.7                   # Cohen's d between the published code and v1.0
-SLIGHT_PCT, LARGE_PCT = 20.0, 50.0             # percent change of an event count, a proportion (points) or a timing offset (share of the window)
-MATCH_WINDOW = 20                              # samples; matches farther apart than this are not hits in Table 4 and Fig. 3 (the notebooks' MATCHING_THRESHOLD)
+SLIGHT_PCT, LARGE_PCT = 20.0, 50.0             # percent change between the published code and v1.0
+TIMING_WINDOW = 5                              # samples; the tolerance of the article's boundary figures (Fig. 4 to 6), the yardstick for timing offsets
 EM_COLUMNS = [("FIXATION", "FIX"), ("SACCADE", "SAC"), ("PSO", "PSO"), ("SMOOTH_PURSUIT", "SP"), ("BLINK", "BLI")]
 EM_NOUN = {"FIX": "fixation", "SAC": "saccade", "PSO": "PSO", "SP": "smooth-pursuit", "BLI": "blink"}
 GROUPS = [("fixation", "onset"), ("fixation", "offset"), ("saccade", "onset"), ("saccade", "offset")]
@@ -52,7 +52,7 @@ class Item:
     note: str = ""                        # html, shown under the item
     left_html: Optional[str] = None       # a regenerated table; figures get their images from the builder
     right_html: Optional[str] = None
-    effects: Dict[str, float] = field(default_factory=dict)      # per detector: the largest |Cohen's d| between the arms (d-based items only)
+    peak: Tuple[float, str] = (0.0, "")                           # the largest percent change the item shows, and what it is (sets the mark)
     cells: Optional[Tuple[int, int, str]] = None                  # tables: (cells that change, cells shown, what a cell is)
 
 
@@ -73,8 +73,14 @@ def sg(x: float, digits: int = 2) -> str:
     return fnum(x, digits, True)
 
 
-def d_between(a: dict, b: dict) -> float:
-    return rc.cohens_d(a["mean"], a["sd"], a["n"], b["mean"], b["sd"], b["n"])
+def rel_change(a: float, b: float) -> float:
+    """ Percent change from `a` to `b`; nan when `a` is zero or either is not finite. """
+    return 100 * (b - a) / abs(a) if np.isfinite(a) and np.isfinite(b) and abs(a) > 1e-9 else float("nan")
+
+
+def pct_text(pct: float) -> str:
+    """ "19%" from 10 up, "8.0%" below, so small changes keep a decimal. """
+    return f"{pct:.0f}%" if pct >= 9.95 else f"{pct:.1f}%"
 
 
 def tests_for(bundle: dict, item_key: str, event: Optional[str] = None) -> List[dict]:
@@ -89,52 +95,57 @@ def posthoc_p(result: dict, a: str, b: str) -> float:
     return min(ps) if ps else float("nan")
 
 
-def verdict(max_effect: float = 0.0, max_pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = (),
-            sign_change: bool = False) -> Tuple[str, str]:
-    """ The mark of an item: its largest Cohen's d (`max_effect`) and its largest percent change (`max_pct`). """
-    large = (any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or sign_change
-             or (np.isfinite(max_effect) and max_effect > LARGE_D) or max_pct > LARGE_PCT)
-    if large:
+def verdict(pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = ()) -> Tuple[str, str]:
+    """ The mark of an item: its largest percent change (`pct`), and a test behind it that changes significance or direction. """
+    if any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or pct > LARGE_PCT:
         return "Large change", "bad"
     if not changed:
         return "Unchanged", "ok"
-    if (np.isfinite(max_effect) and max_effect >= SLIGHT_D) or max_pct >= SLIGHT_PCT:
+    if pct >= SLIGHT_PCT:
         return "Visible change", "warn"
     return "Slight change", "info"
 
 
-def why_updates(moves: Dict[str, float], floor: float = SLIGHT_D) -> str:
-    """ "Updated implementations of ..." with the detectors that move noticeably: at least `floor` (a Cohen's d by default; pass 0 for
-    percent moves) and at least a third as much as the largest mover (the largest mover alone when none reaches the floor). """
+def why_updates(moves: Dict[str, float]) -> str:
+    """ "Updated implementations of ..." with the detectors that move at least a third as much as the largest mover (their largest
+    percent change, per detector). """
     finite = {d: v for d, v in moves.items() if np.isfinite(v) and v > 0}
     if not finite:
         return "Updated detector implementations."
     ranked = sorted(finite.items(), key=lambda kv: -kv[1])
-    movers = [d for d, v in ranked if v >= max(floor, ranked[0][1] / 3)] or [ranked[0][0]]
+    movers = [d for d, v in ranked if v >= ranked[0][1] / 3]
     if len(movers) <= 4:
         return f"Updated implementations of {names(movers)}."
     return f"Updated implementations of several detectors, mostly {names(movers[:2])}."
 
 
-def alignment_movement(cells: Sequence[dict], hit_rate: bool) -> Dict[str, float]:
-    """ Per detector, the largest change between the arms in the units Table 4 and Fig. 3 are read in, as a percentage: the timing offset
-    (RTO) and its spread (RTD) in samples as a share of the matching window, and for `hit_rate` the hit rate in percentage points. """
+def move_summary(rows: Sequence[dict]) -> Tuple[Dict[str, float], Tuple[float, str]]:
+    """ From rows of {pct: the percent change, det: the detector, what: what changed}: each detector's largest change, and the largest of all
+    as (percent, "NH's ..."), which is what sets an item's mark. """
+    rows = [r for r in rows if np.isfinite(r["pct"])]
     moves: Dict[str, float] = {}
+    for r in rows:
+        moves[r["det"]] = max(moves.get(r["det"], 0.0), abs(r["pct"]))
+    top = max(rows, key=lambda r: abs(r["pct"]), default=None)
+    return moves, ((abs(top["pct"]), f"{name(top['det'])}'s {top['what']}") if top else (0.0, ""))
+
+
+def top_row(rows: Sequence[dict]) -> dict:
+    """ The row with the largest percent change. """
+    return max((r for r in rows if np.isfinite(r["pct"])), key=lambda r: abs(r["pct"]))
+
+
+def alignment_rows(cells: Sequence[dict], hit_rate: bool) -> List[dict]:
+    """ Table 4 and Fig. 3 as move_summary rows: the timing offset (RTO) and its spread (RTD) in samples as a share of TIMING_WINDOW, and for
+    `hit_rate` the hit rate in percentage points. """
+    rows = []
     for c in cells:
         a, b = c["arms"]["pub"], c["arms"]["new"]
-        shifts = [abs(b[k] - a[k]) for k in ("RTO", "RTD") if np.isfinite(b[k]) and np.isfinite(a[k])]
-        pct = 100 * max(shifts, default=0.0) / MATCH_WINDOW
+        rows += [{"pct": 100 * abs(b[k] - a[k]) / TIMING_WINDOW, "det": c["detector"], "what": what}
+                 for k, what in (("RTO", "timing offset"), ("RTD", "timing spread"))]
         if hit_rate:
-            pct = max(pct, 100 * abs(b["hit_rate"] - a["hit_rate"]))
-        moves[c["detector"]] = max(moves.get(c["detector"], 0.0), pct)
-    return moves
-
-
-def effect_clause(effects: Dict[str, float], mover: str) -> str:
-    """ For the d' figures: the Cohen's d that sets the mark, quoted beside the raw d' change (of detector `mover`) so the two are not mistaken
-    for each other. d is computed on each detector's per-recording d' values (the shift in units of their spread), not on the d' difference. """
-    lead = max(effects, key=effects.get)
-    return f"Cohen's d of the per-recording d&prime; values is at most {effects[lead]:.2f}" + ("" if lead == mover else f" ({name(lead)})")
+            rows.append({"pct": 100 * abs(b["hit_rate"] - a["hit_rate"]), "det": c["detector"], "what": "hit rate"})
+    return rows
 
 
 def fmt_cov(v: float, published: float) -> str:
@@ -180,10 +191,12 @@ def table1(numbers: dict) -> Item:
         return f"{name(det)}'s {short} mark: {count(n_pub)} with the published code, {count(n_new)} with v1.0."
 
     changed = " ".join(sentence(det, short, a, b) for det, short, _label, a, b in diffs) if diffs else "No mark changes."
+    n_marks = len(pubref.TABLE1) * len(EM_COLUMNS)
+    share = 100 * len(diffs) / n_marks
     return Item(
-        "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(0.0, changed=bool(diffs)), changed, changed,
+        "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed,
         "Multiple implementation updates to the detectors.", left_html=render("left"), right_html=render("right"),
-        cells=(len(diffs), len(pubref.TABLE1) * len(EM_COLUMNS), "marks"))
+        peak=(share, f"{len(diffs)} of {n_marks} marks"), cells=(len(diffs), n_marks, "marks"))
 
 
 ########################################################################################################################
@@ -209,7 +222,7 @@ def table2(bundle: dict) -> Item:
                + [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")])
     html = table(headers, rows, classes="t2", group_row=group)
     return Item(
-        "table2", "Table", 2, "Distribution of eye movements in the extended lund2013+ dataset", 5, verdict(0.0, changed=False),
+        "table2", "Table", 2, "Distribution of eye movements in the extended lund2013+ dataset", 5, verdict(changed=False),
         "Raw annotation statistics, independent of the detectors.", left_html=html, right_html=html,
         cells=(0, len(bundle["table2"]["rows"]) * 15, "values"))
 
@@ -253,14 +266,16 @@ def table3(bundle: dict) -> Item:
         return table(headers, rows, classes="t3") + note
 
     moved = [c for c in bundle["table3"]["published_cells"] if shown(c, "corrected") != shown(c, "shipped")]
-    max_pp = max((abs(c["delta_pp"]) for c in moved), default=0.0)
+    top = max(moved, key=lambda c: abs(c["delta_pp"]), default=None)
+    max_pp = abs(top["delta_pp"]) if top else 0.0
     velocity_only = all(c["criterion"] in ("peak_velocity", "min_velocity") for c in moved)
     changed = (f"{len(moved)} of the {len(cells)} coverage cells move" + (", all velocity-based" if velocity_only else "")
                + f", by up to {max_pp:.1f} percentage points.")
+    what = f"the {top['event']} {top['criterion'].replace('_', ' ')} coverage" if top else ""
     return Item(
         "table3", "Table", 3, "Percentage of ground-truth events satisfying the default thresholds", 7,
-        verdict(max_pct=max_pp, changed=bool(moved)), changed, changed, "A fixed implementation for calculating angular velocities.",
-        left_html=render("left"), right_html=render("right"), cells=(len(moved), len(cells), "cells"))
+        verdict(max_pp, changed=bool(moved)), changed, changed, "A fixed implementation for calculating angular velocities.",
+        left_html=render("left"), right_html=render("right"), peak=(max_pp, what), cells=(len(moved), len(cells), "cells"))
 
 
 ########################################################################################################################
@@ -316,7 +331,7 @@ def table4(bundle: dict) -> Item:
 
     comparable = [c for c in cells if c["arms"].get("pub") and c["arms"].get("new") and c["detector"] not in ("RA", "MN")]
     n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["pub"])[j] != _shown(c["arms"]["new"])[j])
-    movement = alignment_movement(comparable, hit_rate=True)
+    moves, peak = move_summary(alignment_rows(comparable, hit_rate=True))
 
     def hit_move(c: dict) -> float:
         return 100 * (c["arms"]["new"]["hit_rate"] - c["arms"]["pub"]["hit_rate"])
@@ -344,11 +359,10 @@ def table4(bundle: dict) -> Item:
     note = (f"The published table differs from the published code in {len(differing)} of {len(published_cells)} cells{mostly}. The published code "
             f"reproduces the authors' own committed output in {sum(1 for k in committed if k['exact_ok'])} of {len(committed)} cells, "
             "so the published table does not match the authors' own output either. The cause is not known.")
-    sign_change = any(c["change"]["RTO_sign_change"] for c in comparable)
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
-        verdict(max_pct=max(movement.values()), changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"), sign_change=sign_change),
-        changed, changed, why_updates(movement, floor=0.0), note, left_html=render("left"), right_html=render("right"),
+        verdict(peak[0], changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")),
+        changed, changed, why_updates(moves), note, left_html=render("left"), right_html=render("right"), peak=peak,
         cells=(n_changed, 3 * len(comparable), "values"))
 
 
@@ -357,15 +371,13 @@ def fig3(bundle: dict) -> Item:
              and c["detector"] in DET and c["arms"].get("pub") and c["arms"].get("new")]
     max_rto = max(abs(c["arms"]["new"]["RTO"] - c["arms"]["pub"]["RTO"]) for c in cells)
     max_rtd = max(abs(c["arms"]["new"]["RTD"] - c["arms"]["pub"]["RTD"]) for c in cells)
-    movement = alignment_movement(cells, hit_rate=False)
-    share = f"{max(movement.values()):.0f}% of the {MATCH_WINDOW}-sample matching window"
+    moves, peak = move_summary(alignment_rows(cells, hit_rate=False))
+    share = f"{pct_text(peak[0])} of {TIMING_WINDOW} samples"
     changed = (f"Mean timing offsets (RTO) and their spread (RTD) each shift by up to {max_rto:.1f} samples, {share}." if f"{max_rto:.1f}" == f"{max_rtd:.1f}"
                else f"Mean timing offsets (RTO) shift by up to {max_rto:.1f} samples and their spread (RTD) by up to {max_rtd:.1f}, at most {share}.")
     return Item(
         "fig3", "Figure", 3, "Distribution of temporal misalignments relative to RA's boundaries", 9,
-        verdict(max_pct=max(movement.values()), tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2"),
-                sign_change=any(c["change"]["RTO_sign_change"] for c in cells)),
-        changed, changed, why_updates(movement, floor=0.0))
+        verdict(peak[0], tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")), changed, changed, why_updates(moves), peak=peak)
 
 
 ########################################################################################################################
@@ -373,27 +385,22 @@ def fig3(bundle: dict) -> Item:
 ########################################################################################################################
 
 def fig1(bundle: dict) -> Item:
-    f1 = bundle["fig1"]
-    rows = []
+    counts, medians = [], []
     for event in ("fixation", "saccade"):
         for det in DET:
-            ch = f1[event]["detectors"][det]["change"]
-            rows.append({"event": event, "det": det, "pct": ch["n_change_pct"], "dur_d": ch["duration_d"], "amp_d": ch["amplitude_d"]})
-    top = max(rows, key=lambda r: abs(r["pct"]))
-    max_pct = abs(top["pct"])
-    max_d = max(max(abs(r["dur_d"]), abs(r["amp_d"])) for r in rows)
-    effects: Dict[str, float] = {}
-    movement: Dict[str, float] = {}         # for naming the detectors that move: a count change of 20% weighs like d = 0.2
-    for r in rows:
-        d = max(abs(r["dur_d"]), abs(r["amp_d"]))
-        effects[r["det"]] = max(effects.get(r["det"], 0.0), d)
-        movement[r["det"]] = max(movement.get(r["det"], 0.0), d, abs(r["pct"]) / 100.0)
-    shape = ("the duration and amplitude distributions barely move." if max_d < SLIGHT_D
-             else f"the duration and amplitude distributions shift by up to d = {max_d:.2f}.")
-    changed = f"Event counts shift by up to {max_pct:.0f}%, most for {name(top['det'])}'s {top['event']}s; {shape}"
+            d = bundle["fig1"][event]["detectors"][det]
+            counts.append({"pct": d["change"]["n_change_pct"], "det": det, "what": f"{event} count", "where": f"{event}s"})
+            for what, unit in (("duration", " ms"), ("amplitude", "&deg;")):
+                a, b = float(np.median(d["pub"][what])), float(np.median(d["new"][what]))
+                medians.append({"pct": rel_change(a, b), "det": det, "what": f"median {event} {what}", "where": f"{event} {what}",
+                                "values": f"{a:.1f}{unit} to {b:.1f}{unit}"})
+    moves, peak = move_summary(counts + medians)
+    top_count, top_median = top_row(counts), top_row(medians)
+    changed = (f"Event counts change by up to {pct_text(abs(top_count['pct']))} ({name(top_count['det'])}'s {top_count['where']}), and medians of "
+               f"durations and amplitudes by up to {pct_text(abs(top_median['pct']))} ({name(top_median['det'])}'s {top_median['where']}, {top_median['values']}).")
     return Item(
         "fig1", "Figure", 1, "Distribution of EM features across detectors and annotators", 3,
-        verdict(max_d, max_pct), changed, changed, why_updates(movement), effects=effects)
+        verdict(peak[0]), changed, changed, why_updates(moves), peak=peak)
 
 
 ########################################################################################################################
@@ -403,20 +410,21 @@ def fig1(bundle: dict) -> Item:
 def fig2(bundle: dict, numbers: dict) -> Item:
     pub, new = numbers["pub"]["fig2_agreement_RA"], numbers["new"]["fig2_agreement_RA"]
     metrics = [("cohen's_kappa", "Cohen's kappa"), ("mcc", "MCC"), ("complement_nld", "1-NLD")]
-    moves, order_changes, effects = [], [], {d: 0.0 for d in DET}
+    rows, order_changes = [], []
     for key, label in metrics:
         for d in DET:
-            moves.append((abs(new[key][d]["mean"] - pub[key][d]["mean"]), d, label))
-            effects[d] = max(effects[d], abs(d_between(pub[key][d], new[key][d])))
+            a, b = pub[key][d]["mean"], new[key][d]["mean"]
+            rows.append({"pct": rel_change(a, b), "det": d, "what": f"mean {label}", "label": label, "values": f"{a:.2f} to {b:.2f}"})
         if sorted(DET, key=lambda d: -pub[key][d]["mean"]) != sorted(DET, key=lambda d: -new[key][d]["mean"]):
             order_changes.append(label)
-    top = max(moves)
+    moves, peak = move_summary(rows)
+    top = top_row(rows)
     order = "is unchanged." if not order_changes else f"changes for {', '.join(order_changes)}."
-    changed = f"Mean agreement moves by at most {top[0]:.3f} ({name(top[1])}, {top[2]}), and the order of the detectors {order}"
+    changed = (f"Mean agreement changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['label']}: {top['values']}), "
+               f"and the order of the detectors {order}")
     return Item(
         "fig2", "Figure", 2, "Distribution of sample-level agreement between annotator RA and the detectors", 8,
-        verdict(max(effects.values()), tests=tests_for(bundle, "Fig. 2 / Appendix D2")), changed, changed, why_updates(effects),
-        effects=effects)
+        verdict(peak[0], tests=tests_for(bundle, "Fig. 2 / Appendix D2")), changed, changed, why_updates(moves), peak=peak)
 
 
 ########################################################################################################################
@@ -426,13 +434,13 @@ def fig2(bundle: dict, numbers: dict) -> Item:
 def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
     figure, item_key, page = (4, "Fig. 4 / Appendix G2", 11) if event == "fixation" else (5, "Fig. 5 / Appendix H2", 12)
     pub, new = numbers["pub"]["fig4_5_boundary_RA"][event], numbers["new"]["fig4_5_boundary_RA"][event]
-    moves, effects = [], {d: 0.0 for d in DET}
+    rows = []
     for channel in ("onset", "offset"):
         for d in DET:
-            a, b = pub[channel]["at5"][d], new[channel]["at5"][d]
-            moves.append({"channel": channel, "det": d, "delta": b["mean"] - a["mean"]})
-            effects[d] = max(effects[d], abs(d_between(a, b)))
-    top = max(moves, key=lambda m: abs(m["delta"]))
+            a, b = pub[channel]["at5"][d]["mean"], new[channel]["at5"][d]["mean"]
+            rows.append({"pct": rel_change(a, b), "det": d, "what": f"d&prime; at {channel}s", "where": f"{channel}s", "values": f"{a:.2f} to {b:.2f}"})
+    moves, peak = move_summary(rows)
+    top = top_row(rows)
     tests = tests_for(bundle, item_key)
     moved_leaders, p_leaders = [], []
     for r in sorted((r for r in tests if r["gt"] == "RA"), key=lambda r: r["channel"] != "onset"):
@@ -446,10 +454,11 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
     verdict_text = "" if not p_leaders else (", not significantly" if min(p_leaders) >= 0.05 else ", significantly in a post-hoc test")
     ranking = ("The top-ranked detector is unchanged." if not moved_leaders else
                "The top-ranked detector changes at " + " and ".join(f"{ch}s ({a} to {b})" for ch, a, b in moved_leaders) + verdict_text + ".")
-    changed = f"d&prime; at the 5-sample window moves by up to {abs(top['delta']):.2f} ({name(top['det'])}); {effect_clause(effects, top['det'])}. {ranking}"
+    changed = (f"d&prime; at the 5-sample window changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['where']}: {top['values']}). "
+               f"{ranking}")
     return Item(
         f"fig{figure}", "Figure", figure, f"{event.title()} boundary sensitivity index across temporal thresholds, relative to RA", page,
-        verdict(max(effects.values()), tests=tests), changed, changed, why_updates(effects), effects=effects)
+        verdict(peak[0], tests=tests), changed, changed, why_updates(moves), peak=peak)
 
 
 ########################################################################################################################
@@ -458,17 +467,18 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
 
 def fig6(bundle: dict, numbers: dict) -> Item:
     pub, new = numbers["pub"]["fig6_saccade"], numbers["new"]["fig6_saccade"]
-    moves, effects = [], {d: 0.0 for d in DET}
+    rows = []
     for gt in ("RA", "MN"):
         for boundary in ("onset", "offset"):
             for d in DET:
-                a, b = pub[gt][boundary][d], new[gt][boundary][d]
-                moves.append({"gt": gt, "det": d, "delta": b["median"] - a["median"]})
-                effects[d] = max(effects[d], abs(d_between(a, b)))
-    top = max(moves, key=lambda m: abs(m["delta"]))
+                a, b = pub[gt][boundary][d]["median"], new[gt][boundary][d]["median"]
+                rows.append({"pct": rel_change(a, b), "det": d, "what": f"median d&prime; (GT {gt}, {boundary}s)",
+                             "where": f"GT {gt}, {boundary}s", "values": f"{a:.2f} to {b:.2f}"})
+    moves, peak = move_summary(rows)
+    top = top_row(rows)
     tests = tests_for(bundle, "Fig. 6 / Appendix L3", event="saccade")
     all_sig = all(r["arms"][a]["p"] < 0.001 for r in tests for a in ("pub", "new"))
-    changed = (f"Median d&prime; moves by up to {abs(top['delta']):.2f} ({name(top['det'])}, GT {top['gt']}); {effect_clause(effects, top['det'])}. "
+    changed = (f"Median d&prime; changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['where']}: {top['values']}). "
                "The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
     medians = [pub["RA"][b]["remodnav"]["median"] for b in ("onset", "offset")]
     means = [numbers["pub"]["fig4_5_boundary_RA"]["saccade"][b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
@@ -477,7 +487,7 @@ def fig6(bundle: dict, numbers: dict) -> Item:
             f"as means ({fnum(means[0], 1)} and {fnum(means[1], 1)}), and the authors' committed notebook output agree with the code. The cause is not known.")
     return Item(
         "fig6", "Figure", 6, "Detection sensitivity index (d&prime;) for saccade onsets and offsets", 13,
-        verdict(max(effects.values()), tests=tests), changed, changed, why_updates(effects), note, effects=effects)
+        verdict(peak[0], tests=tests), changed, changed, why_updates(moves), note, peak=peak)
 
 
 ########################################################################################################################
