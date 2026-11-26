@@ -30,6 +30,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from analysis._phase_e.article_reproduction import published_provenance as prov
 from analysis._phase_e.article_reproduction import published_reference as pubref
 from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.report_style import DETECTOR_NAMES, esc, fnum, table, th
@@ -242,9 +243,15 @@ def table1(numbers: dict) -> Item:
     changed = " ".join(sentence(*d) for d in diffs) if diffs else "No mark changes."
     n_marks = len(pubref.TABLE1) * len(EM_COLUMNS)
     share = 100 * len(diffs) / n_marks
-    thin = [f"With the authors' released code {esc(published_name)} detects {n_pub} {EM_NOUN[short]} event{'s' if n_pub != 1 else ''} on these recordings, against a "
-            f"median of {typical} for the other detectors that mark {EM_NOUN[short]}s, so the published mark was already thin. The cause is not known."
-            for published_name, short, n_pub, _n_new, typical in thin_marks(numbers)]
+    def thin_note(published_name: str, short: str, n_pub: int, typical: int) -> str:
+        found = (f"With the authors' released code {esc(published_name)} detects {n_pub} {EM_NOUN[short]} event{'s' if n_pub != 1 else ''} on these recordings, "
+                 f"against a median of {typical} for the other detectors that mark {EM_NOUN[short]}s, so the published mark was already thin. ")
+        if (published_name, short) != ("I-DT", "BLI"):
+            return found + "The cause is not known."
+        return (found + "I-DT's window loop relabels the blink samples that every detector starts from as fixation or saccade (IDTDetector._detect_impl; "
+                "I-VT and I-DVT leave them alone), so it cannot output a blink: the one it keeps is a trailing one that the loop never reaches, "
+                "and v1.0 labels those samples too.")
+    thin = [thin_note(published_name, short, n_pub, typical) for published_name, short, n_pub, _n_new, typical in thin_marks(numbers)]
     return Item(
         "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed,
         "Multiple implementation updates to the detectors.", " ".join(thin), right_html=render(),
@@ -302,9 +309,14 @@ def table2(bundle: dict) -> Item:
         changed += f"The other {len(percents)} are percentages that differ by up to {max(abs(c['regenerated'] - c['printed']) for c in percents):.1f} points."
     others = [r for r in bundle["table2"]["rows"] if r["stimulus"] != "all" and r["annotator"] == top["annotator"]]
     parts = [r["published"][3] for r in others]
-    why = ("v1.0 leaves this table as it is: no detector is involved."
-           + (f" The published count is not the sum of that annotator's published rows ({' + '.join(f'{p:,}' for p in parts)} = {sum(parts):,})."
-              if top["stimulus"] == "All" and top["key"] == "events" and abs(sum(parts) - top["regenerated"]) < 0.5 else ""))
+    combined = prov.table2_combined_events()
+    is_total = top["stimulus"] == "All" and top["key"] == "events" and abs(sum(parts) - top["regenerated"]) < 0.5
+    why = "v1.0 leaves this table as it is: no detector is involved."
+    if is_total and combined == top["printed"]:
+        why += (f" The published count is the combined RA and MN total, the BOTH row of the authors' own output, not {top['annotator']}'s "
+                f"{top['regenerated']:,.0f} ({' + '.join(f'{p:,}' for p in parts)}).")
+    elif is_total:
+        why += f" The published count is not the sum of that annotator's published rows ({' + '.join(f'{p:,}' for p in parts)} = {sum(parts):,})."
     what = f"the {top['key'][:-1]} count for {top['stimulus']} stimuli, {top['annotator']}" if counts else f"a percentage ({top['key']})"
     return Item(
         "table2", "Table", 2, "Distribution of eye movement in the extended lund2013+ dataset", 5, verdict(abs(top["pct"]), changed=True),
@@ -440,8 +452,20 @@ def table4(bundle: dict) -> Item:
     flips = "".join(
         f" The published {owner(c['detector'])} {c['event']}-{c['channel']} timing offset for GT {c['gt']} ({fnum(c['published'][1], 1)}) has the opposite sign of "
         f"the regenerated one ({sg(c['arms']['new']['RTO'], 1)})." for c in flipped)
+    origin = prov.table4_origin()
+    if origin is None:
+        cause = "The cause is not known."
+    else:
+        early, late = origin["early only"], origin["late only"]
+
+        def tally(counts: dict) -> str:
+            return f"{sum(counts.values())} values ({', '.join(f'{owner(d)} {n}' for d, n in counts.most_common())})"
+        cause = (f"The published table mixes two runs of the authors' own notebooks: {tally(late)} come from the later run, which the released code reproduces, "
+                 f"{tally(early)} from an earlier one, made before the sampling rate was computed as 499.9 instead of 500.0 Hz (commit 8ac46d5), "
+                 f"and {len(origin['neither'])} match neither run. Re-running the detectors in that earlier state reproduces the published NH values "
+                 "(<code>provenance_rerun.py</code>).")
     note = (f"{len(differing)} of the {len(comparable)} published cells{mostly} already differ from the output of the authors' own released code, so part of "
-            f"what differs here is not v1.0's; see {audit_link()}. The cause is not known.{flips}")
+            f"what differs here is not v1.0's; see {audit_link()}. {cause}{flips}")
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
         verdict(peak[0], changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")),
@@ -581,11 +605,20 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
     fig5 = numbers["pub"]["fig4_5_boundary_RA"]["saccade"]
     means = [fig5[b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
     dots = {d: [published["RA"][b][d] for b in ("onset", "offset")] for d in ("remodnav", "all")}
-    note = (f"The published figure disagrees with the article in two places. Its REMoDNaV panel shows medians of about {fnum(dots['remodnav'][0], 1)} and "
-            f"{fnum(dots['remodnav'][1], 1)} for GT RA (read off the figure), where the article's own Fig. 5 shows the same detector's saccade d&prime; at the "
-            f"same boundaries as means of about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its All Detectors dots show {fnum(dots['all'][0], 1)} and "
-            f"{fnum(dots['all'][1], 1)}, where Appendix L3 prints {l3[1]} and {l3[2]}. The authors' released code gives the Fig. 5 and Appendix L3 values, and v1.0 "
-            "leaves REMoDNaV unchanged. The cause is not known.")
+    then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
+    stale = bool(then and now) and all(abs(dots["all"][j] - then["RA"][j]) < 0.05 and abs(dots["all"][j] - now["RA"][j]) > 0.2 for j in (0, 1))
+    if stale:
+        note = (f"The published figure was made before the fix of 2025-06-18 to REMoDNaV's minimum saccade duration (commit 7836b89: it was the fixation minimum, 55 ms, "
+                f"instead of 10 ms). Its All Detectors dots ({fnum(dots['all'][0], 1)} and {fnum(dots['all'][1], 1)} for GT RA) are the pooled medians the authors' notebook "
+                f"printed before the fix ({fnum(then['RA'][0], 2)} and {fnum(then['RA'][1], 2)}), not those it prints after it ({fnum(now['RA'][0], 2)} and {fnum(now['RA'][1], 2)}, "
+                f"which Appendix L3 prints too); its REMoDNaV panel (about {fnum(dots['remodnav'][0], 1)} and {fnum(dots['remodnav'][1], 1)}) contradicts the article's own "
+                f"Fig. 5, made after the fix, which shows about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its NH dots come from the earlier run described under Table 4. "
+                "Re-running the detectors as they were then reproduces every dot (<code>provenance_rerun.py</code>). v1.0 leaves REMoDNaV unchanged.")
+    else:
+        note = (f"The published figure disagrees with the article in two places. Its REMoDNaV panel shows medians of about {fnum(dots['remodnav'][0], 1)} and "
+                f"{fnum(dots['remodnav'][1], 1)} for GT RA (read off the figure), where the article's own Fig. 5 shows the same detector's saccade d&prime; at the "
+                f"same boundaries as means of about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its All Detectors dots show {fnum(dots['all'][0], 1)} and "
+                f"{fnum(dots['all'][1], 1)}, where Appendix L3 prints {l3[1]} and {l3[2]}. The cause is not known.")
     off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
                    for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
