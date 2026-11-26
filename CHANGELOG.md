@@ -18,6 +18,66 @@ while the major version is `0`, breaking changes bump the **minor** version.
   Deferred rather than patched, since a real fix would change computed values around every blink in every
   trial, not just the ones that currently crash. Tracked at [#35].
 
+## [1.0.0] - not yet released
+
+The release that applies the deferred article-facing findings from the code review, the ones earlier releases
+left open because fixing them changes values the article reports. **It is the first release in which reported
+results change relative to [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5)**, on purpose, and
+none of the changes alters a conclusion of the article (see "Effect on the published results"). As in 0.2.0, some
+of these fixes alter results silently rather than raising, so read the breaking changes before upgrading.
+Includes everything listed under Unreleased above.
+
+*Draft, written ahead of the release: the fixes below currently exist as diagnostic drop-ins in
+`analysis/_phase_e/` (combined in `merged_corrected.py`) and have been validated end to end on the real
+Lund2013 and HFC pipelines; they are not yet in `peyes/`.*
+
+### Breaking changes
+
+| What changed | Before | After |
+|---|---|---|
+| `velocities(unit="deg")` and `accelerations(unit="deg")` of any event, and every feature built on them: `peak_velocity`, `median_velocity`, `min_velocity`, `peak_acceleration`, `summary()`, `event_summary`, the main-sequence figure | the px/s rate went through a transform meant for a spatial extent, which saturates at 180 deg/s (a true 500 deg/s saccade read about 156 deg/s) | the px/s rate is scaled by the linear per-pixel angle, so velocities are correct in absolute terms |
+| `IVTDetector`, `IVVTDetector`: the saccade and smooth-pursuit velocity thresholds | converted from deg/s to px/s with the same saturating transform, so the default 45 deg/s was about 5.5% too high at the Lund2013 geometry | converted with the linear per-pixel constant, as `NHDetector` already did |
+| `IDVTDetector`: smooth pursuit | "neither fixation nor saccade", which also caught samples with no velocity (a trial's first sample, samples next to a blink) | an explicit condition: outside an I-DT fixation and below the saccade velocity threshold |
+| `EngbertDetector`: axial velocity | summed three samples on each side and divided by 5, a different span and normaliser than the published estimator | the Engbert and Kliegl (2003) estimator, `(x[n+2] + x[n+1] - x[n-1] - x[n-2]) / (6 dt)` |
+| `NHDetector` | the peak-threshold search always started at 300 deg/s; saccade and PSO spans overwrote blink labels; an even Savitzky-Golay window was used as is; PSO windows holding a NaN propagated it; a saccade whose onset or offset search found no local minimum ran to the trial's edge | the search starts from the highest value the data supports; blink labels are kept; the window is rounded up to an odd length; PSO windows ignore NaN samples; such a saccade is skipped |
+| `REMoDNaVDetector` | saccade and PSO spans overwrote blink labels; label spans included their end sample, so consecutive events overlapped by one | blink labels are kept; spans exclude their end sample, like `NHDetector`'s |
+
+Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transform". It also makes the default
+`max_velocity` outlier threshold added in 0.2.0 reachable, since velocities no longer saturate at 180 deg/s.
+
+### Effect on the published results
+
+Re-running the article's analysis end to end on the real Lund2013 and HFC image data with all of the above (the
+audit in `analysis/_phase_e/article_reproduction/`):
+
+- **No conclusion changes.** None of the 54 omnibus tests (34 Lund2013, 20 HFC) changes significance, effect-size
+  band or direction. The top-ranked detector changes in 9 of 36 Friedman tests (2 Lund2013, 7 HFC), and in none of
+  them is the difference significant in a post-hoc test.
+- Table 3: three velocity-coverage cells move: fixation peak velocity 71.66% to 68.15%, saccade peak velocity
+  99.57% to 98.82%, saccade minimum velocity 23.36% to 25.51%. Two sentences of the Methods text next to it need new
+  numbers: "most (over 75%) saccades have a minimum velocity below 45 deg/s" becomes 74.5%, and "28% of fixations
+  exceed 45 deg/s" becomes 31.9%.
+- Table 4 (Lund2013) and Table 28 (HFC): NH's hit rate moves by -8.0 to -5.7 percentage points on Lund2013 and by
+  +2.4 to +3.6 on HFC, and Engbert's RTO by up to 0.80 samples.
+- Fig. 1: NH detects 7.8% fewer fixations and 2.5% fewer saccades, Engbert 4.2% fewer saccades, and NH's median
+  saccade amplitude rises from 4.98 to 5.93 deg; I-DVT and REMoDNaV keep identical event counts.
+- Unchanged: Table 2 (the raw annotation statistics) and the HFC annotation statistics.
+- Separately from this release, a few printed values of the article match no version of the code: Fig. 6, Table 4
+  and the "All / MN" events count of Table 2 (docs/CODE_REVIEW.md A-18 to A-20).
+
+### Known issues
+
+- `IDTDetector` cannot output blinks: its window loop relabels the blink samples that every detector starts from
+  as fixation or saccade (`IVTDetector`, `IDVTDetector`, `EngbertDetector` and `REMoDNaVDetector` keep them),
+  although Table 1 of the article marks I-DT as detecting them. Deferred, since fixing it changes I-DT's labels
+  around every blink (docs/CODE_REVIEW.md D-30).
+- The sampling rate is estimated as `round(1000 / mean(dt), 1)`, not from the median interval as before
+  2025-05-13: 499.9 Hz on the 500 Hz Lund2013 recordings. That moves the sample count of a 55 ms window from 28 to
+  27, and with it the results of `NHDetector`, `IDTDetector` and `IDVTDetector`; the article's Table 4 values for
+  them were computed with the earlier estimate. Deferred pending a decision on the estimator (docs/CODE_REVIEW.md
+  C-28).
+- `NHDetector` still raises at sampling rates of roughly 120 Hz and below (unchanged from 0.2.0).
+
 ## [0.2.2] - 2026-09-10
 
 Closes out a batch of 15 findings from the code review that were previously deferred for being article-facing,
