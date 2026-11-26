@@ -78,7 +78,6 @@ td small{white-space:normal}
 .read{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:18px;margin:6px 0}
 .read h4{margin:8px 0 4px;font:600 12px/1.3 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
 .read ul{margin:4px 0;padding-left:18px}.read li{margin:5px 0}
-section.item .caveat{border-left:3px solid var(--warn);background:var(--warn-bg);padding:7px 11px;margin:6px 0 0;font-size:13px;max-width:96ch}
 .read p{margin:4px 0}
 .terms{margin:8px 0 4px;max-width:96ch}
 .terms dt{white-space:nowrap}
@@ -169,9 +168,8 @@ def item_section(item: ci.Item, figures_dir: str, published_dir: str) -> str:
     regenerated = f'<div class="pane new"><div class="cap">pEYES v1.0<small>all Phase E fixes</small></div>{body}</div>'
     read = ""
     if item.changed:
-        note = f'<div class="caveat">{item.note}</div>' if item.note else ""
         read = (f'<div class="read"><div><h4>What changed</h4><p>{item.changed}</p></div>'
-                f'<div><h4>Why</h4><p>{item.why}</p></div></div>{note}')
+                f'<div><h4>Why</h4><p>{item.why}</p></div></div>')
     return (f'<section class="item" id="{anchor(item)}"><h2>{short(item)}<span class="ref">p. {item.page}</span>{chip(*item.verdict)}</h2>'
             f'<p class="sub">{item.title}</p><div class="cmp">{published}{regenerated}</div>{read}</section>')
 

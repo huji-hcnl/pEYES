@@ -57,7 +57,6 @@ class Item:
     summary: str                          # one line for the scorecard
     changed: str = ""                     # "What changed", one or two sentences (html); empty hides the text block
     why: str = ""                         # "Why", a short phrase (html)
-    note: str = ""                        # html, shown under the item
     right_html: Optional[str] = None      # the regenerated v1.0 table; figures get their images from the builder
     peak: Tuple[float, str] = (0.0, "")                           # the largest percent change from the published value, and what it is (sets the mark)
     cells: Optional[Tuple[int, int, str]] = None                  # tables: (cells that change, cells shown, what a cell is)
@@ -243,18 +242,12 @@ def table1(numbers: dict) -> Item:
     changed = " ".join(sentence(*d) for d in diffs) if diffs else "No mark changes."
     n_marks = len(pubref.TABLE1) * len(EM_COLUMNS)
     share = 100 * len(diffs) / n_marks
-    def thin_note(published_name: str, short: str, n_pub: int, typical: int) -> str:
-        found = (f"With the authors' released code {esc(published_name)} detects {n_pub} {EM_NOUN[short]} event{'s' if n_pub != 1 else ''} on these recordings, "
-                 f"against a median of {typical} for the other detectors that mark {EM_NOUN[short]}s, so the published mark was already thin. ")
-        if (published_name, short) != ("I-DT", "BLI"):
-            return found + "The cause is not known."
-        return (found + "I-DT's window loop relabels the blink samples that every detector starts from as fixation or saccade (IDTDetector._detect_impl; "
-                "I-VT and I-DVT leave them alone), so it cannot output a blink: the one it keeps is a trailing one that the loop never reaches, "
-                "and v1.0 labels those samples too.")
-    thin = [thin_note(published_name, short, n_pub, typical) for published_name, short, n_pub, _n_new, typical in thin_marks(numbers)]
+    # the one thin published mark, I-DT's blinks: its window loop relabels the blink samples every detector starts from
+    idt_blinks = any((published_name, short) == ("I-DT", "BLI") for published_name, short, *_ in thin_marks(numbers))
+    why = ("I-DT's window loop relabels the blink samples every detector starts from as fixation or saccade, so it cannot output a blink "
+           "(the one it kept was a trailing one, which v1.0 now labels too)." if idt_blinks else "Multiple implementation updates to the detectors.")
     return Item(
-        "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed,
-        "Multiple implementation updates to the detectors.", " ".join(thin), right_html=render(),
+        "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed, why, right_html=render(),
         peak=(share, f"{len(diffs)} of {n_marks} marks"), cells=(len(diffs), n_marks, "marks"))
 
 
