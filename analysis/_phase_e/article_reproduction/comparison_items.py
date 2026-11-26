@@ -12,8 +12,8 @@ Terms:
 The published values the marks are measured against. The tables print their values (Table 1 marks, Table 2, 3 and 4 cells). A figure
 prints none of the numbers behind it, so for the figures the published value is the one the article's released code produces (the audit's
 "published" arm, which the audit checked against every statistic the article prints); the one place where a published figure was found
-not to match that code, the REMoDNaV panel of Fig. 6, is read off the figure instead (comparison_published_crops.read_fig6_remodnav).
-Where a difference from the published value is not v1.0's doing, the item's note says so; the audit has the detail.
+not to match that code, the REMoDNaV panel of Fig. 6, is read off the figure instead (comparison_published_crops.read_fig6_medians).
+Where a difference from the published value is not v1.0's doing, the item's "Why" says so; published_provenance.py and provenance_rerun.py trace it.
 
 Marks, by the largest percent change an item shows between the published value and v1.0 (no effect sizes), measured on what the item shows:
     relative change     counts (Table 2), event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), d' (Fig. 4 to 6)
@@ -23,7 +23,8 @@ Marks, by the largest percent change an item shows between the published value a
     Unchanged           no value differs
     Slight change       largest change below 20%
     Visible change      largest change from 20% to 50%
-    Large change        largest change above 50%, or a statistical test changes significance or direction
+    Large change        largest change above 50% (the article's conclusions still hold)
+    Contradicting finding   a statistical test changes significance, or an effect changes sign
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -109,9 +110,12 @@ def posthoc_p(result: dict, a: str, b: str) -> float:
 
 
 def verdict(pct: float = 0.0, changed: bool = True, tests: Sequence[dict] = ()) -> Tuple[str, str]:
-    """ The mark of an item: its largest percent change (`pct`), and a test behind it that changes significance or direction. """
-    if any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests) or pct > LARGE_PCT:
-        return "Large change", "bad"
+    """ The mark of an item: a test behind it that changes significance or an effect that changes sign contradicts the article's finding, whatever
+    the size of the change; otherwise the mark follows the largest percent change (`pct`). """
+    if any(r["flags"]["sig_flip"] or r["flags"]["sign_change"] for r in tests):
+        return "Contradicting finding", "bad"
+    if pct > LARGE_PCT:
+        return "Large change", "large"
     if not changed:
         return "Unchanged", "ok"
     if pct >= SLIGHT_PCT:
@@ -153,10 +157,6 @@ def owner(det: str) -> str:
     if det == "all":
         return "All Detectors"
     return name(det) if det in DET else "the second annotator"
-
-
-def audit_link(text: str = "the audit") -> str:
-    return f'<a href="{AUDIT_URL}" target="_blank" rel="noopener">{text}</a>'
 
 
 def published_triple(c: dict) -> Optional[dict]:
@@ -432,45 +432,25 @@ def table4(bundle: dict) -> Item:
         return c["arms"]["new"]["RTO"] - c["published"][1]
 
     top_hit, top_rto = max(comparable, key=lambda c: abs(hit_move(c))), max(comparable, key=lambda c: abs(rto_move(c)))
-    hit_text = f"hit rates up to {fnum(abs(hit_move(top_hit)), 0)} points {'lower' if hit_move(top_hit) < 0 else 'higher'}"
-    rto_text = f"timing offsets up to {fnum(abs(rto_move(top_rto)), 1)} samples"
-    largest = (f"{owner(top_hit['detector'])}'s ({hit_text}, {rto_text})" if top_hit["detector"] == top_rto["detector"]
-               else f"{owner(top_hit['detector'])}'s {hit_text} and {owner(top_rto['detector'])}'s {rto_text}")
+
+    def direction(move: float) -> str:
+        return "lower" if move < 0 else "higher"
+
+    hit_text = f"hit rate, up to {fnum(abs(hit_move(top_hit)), 0)} pp {direction(hit_move(top_hit))}"
+    rto_text = f"RTO, up to {fnum(abs(rto_move(top_rto)), 1)} samples {direction(rto_move(top_rto))}"
+    largest = (f"{owner(top_hit['detector'])}'s {hit_text}, and its {rto_text}" if top_hit["detector"] == top_rto["detector"]
+               else f"{owner(top_hit['detector'])}'s {hit_text}, and {owner(top_rto['detector'])}'s {rto_text}")
     changed = f"{n_changed} of the {3 * len(comparable)} values differ from the published table. The largest differences are {largest}."
-    # where the article itself parts from the authors' released code (the audit has the cells)
+    # where the published table itself parts from the authors' released code (the audit has the cells)
     differing = [c for c in comparable if c["arms"].get("pub") and any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
-    assert (len(differing), len(comparable)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)), \
-        "Table 4 published-vs-released-code count disagrees with the audit"
-    by_det: Dict[str, int] = {}
-    for c in differing:
-        by_det[c["detector"]] = by_det.get(c["detector"], 0) + 1
-    lead = max(by_det, key=by_det.get)
-    mostly = f" ({by_det[lead]} of them {owner(lead)}'s)" if by_det[lead] >= 0.4 * len(differing) else ""
-    flipped = [c for c in comparable if min(abs(c["published"][1]), abs(c["arms"]["new"]["RTO"])) >= 0.5
-               and np.sign(c["published"][1]) != np.sign(c["arms"]["new"]["RTO"])]
-    flips = "".join(
-        f" The published {owner(c['detector'])} {c['event']}-{c['channel']} timing offset for GT {c['gt']} ({fnum(c['published'][1], 1)}) has the opposite sign of "
-        f"the regenerated one ({sg(c['arms']['new']['RTO'], 1)})." for c in flipped)
-    origin = prov.table4_origin()
-    if origin is None:
-        cause = "The cause is not known."
-    else:
-        early, late = origin["early only"], origin["late only"]
-
-        def tally(counts: dict) -> str:
-            return f"{sum(counts.values())} values ({', '.join(f'{owner(d)} {n}' for d, n in counts.most_common())})"
-        cause = (f"The published table mixes two runs of the authors' own notebooks: {tally(late)} come from the later run, which the released code reproduces, "
-                 f"{tally(early)} from an earlier one, made before the sampling rate was computed as 499.9 instead of 500.0 Hz (commit 8ac46d5), "
-                 f"and {len(origin['neither'])} match neither run. Re-running the detectors in that earlier state reproduces the published NH values "
-                 "(<code>provenance_rerun.py</code>).")
-    note = (f"{len(differing)} of the {len(comparable)} published cells{mostly} already differ from the output of the authors' own released code, so part of "
-            f"what differs here is not v1.0's; see {audit_link()}. {cause}{flips}")
+    assert (len(differing), len(comparable)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)),         "Table 4 published-vs-released-code count disagrees with the audit"
+    mixed = ", which mixes two runs of the authors' code" if prov.table4_origin() else ""
+    why = why_updates({d: v for d, v in moves.items() if d in DET}) + f" Part of the difference is in the published table itself{mixed}."
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
         verdict(peak[0], changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")),
-        changed, changed, why_updates({d: v for d, v in moves.items() if d in DET}), note, right_html=render(), peak=peak,
-        cells=(n_changed, 3 * len(comparable), "values"), outside_v1=bool(differing))
+        changed, changed, why, right_html=render(), peak=peak, cells=(n_changed, 3 * len(comparable), "values"), outside_v1=bool(differing))
 
 
 def fig3(bundle: dict) -> Item:
@@ -601,29 +581,16 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
                f"{top['remodnav']['where']}: {top['remodnav']['values']}) and for the pooled All Detectors dots (up to {pct_text(abs(top['all']['pct']))}), "
                f"and changes by up to {pct_text(abs(top['rest']['pct']))} for the other detectors ({name(top['rest']['det'])}, {top['rest']['where']}: "
                f"{top['rest']['values']}). The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
-    l3 = pubref.ONSET_OFFSET_WILCOXON[("lund2013", "saccade")]["RA"]               # (N pairs, median onset d', median offset d', W) as printed in Appendix L3
-    fig5 = numbers["pub"]["fig4_5_boundary_RA"]["saccade"]
-    means = [fig5[b]["at5"]["remodnav"]["mean"] for b in ("onset", "offset")]
     dots = {d: [published["RA"][b][d] for b in ("onset", "offset")] for d in ("remodnav", "all")}
     then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
     stale = bool(then and now) and all(abs(dots["all"][j] - then["RA"][j]) < 0.05 and abs(dots["all"][j] - now["RA"][j]) > 0.2 for j in (0, 1))
-    if stale:
-        note = (f"The published figure was made before the fix of 2025-06-18 to REMoDNaV's minimum saccade duration (commit 7836b89: it was the fixation minimum, 55 ms, "
-                f"instead of 10 ms). Its All Detectors dots ({fnum(dots['all'][0], 1)} and {fnum(dots['all'][1], 1)} for GT RA) are the pooled medians the authors' notebook "
-                f"printed before the fix ({fnum(then['RA'][0], 2)} and {fnum(then['RA'][1], 2)}), not those it prints after it ({fnum(now['RA'][0], 2)} and {fnum(now['RA'][1], 2)}, "
-                f"which Appendix L3 prints too); its REMoDNaV panel (about {fnum(dots['remodnav'][0], 1)} and {fnum(dots['remodnav'][1], 1)}) contradicts the article's own "
-                f"Fig. 5, made after the fix, which shows about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its NH dots come from the earlier run described under Table 4. "
-                "Re-running the detectors as they were then reproduces every dot (<code>provenance_rerun.py</code>). v1.0 leaves REMoDNaV unchanged.")
-    else:
-        note = (f"The published figure disagrees with the article in two places. Its REMoDNaV panel shows medians of about {fnum(dots['remodnav'][0], 1)} and "
-                f"{fnum(dots['remodnav'][1], 1)} for GT RA (read off the figure), where the article's own Fig. 5 shows the same detector's saccade d&prime; at the "
-                f"same boundaries as means of about {fnum(means[0], 1)} and {fnum(means[1], 1)}; and its All Detectors dots show {fnum(dots['all'][0], 1)} and "
-                f"{fnum(dots['all'][1], 1)}, where Appendix L3 prints {l3[1]} and {l3[2]}. The cause is not known.")
+    why = why_updates(moves) + (" The published REMoDNaV and All Detectors dots predate a fix to REMoDNaV, so they differ from the article's own Fig. 5 and Appendix L3."
+                                if stale else " Part of the difference is in the published figure itself.")
     off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
                    for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
         "fig6", "Figure", 6, "Detection sensitivity index (d&prime;) for saccade onsets and offsets", 13,
-        verdict(peak[0], tests=tests), changed, changed, why_updates(moves), note, peak=peak, outside_v1=off_code)
+        verdict(peak[0], tests=tests), changed, changed, why, peak=peak, outside_v1=off_code)
 
 
 ########################################################################################################################

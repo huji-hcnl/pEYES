@@ -56,6 +56,8 @@ section.item > .sub{margin:2px 0 0;font:500 15px/1.35 var(--sans);color:var(--mu
 .pane .plate{background:var(--plate);flex:1;display:flex;align-items:flex-start}
 .facts{grid-template-columns:repeat(4,minmax(0,1fr))}
 .facts.about{grid-template-columns:repeat(6,minmax(0,1fr))}
+.facts.marks{grid-template-columns:repeat(5,minmax(0,1fr))}
+.chip.large{background:var(--warn-bg);color:var(--bad);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 40%,transparent)}
 .pane table{font-size:12px}
 .pane th,.pane td{padding:4px 6px}
 table.t3 td.crit{font:400 12px var(--sans);text-align:right;white-space:nowrap}
@@ -86,13 +88,13 @@ section.item .caveat{border-left:3px solid var(--warn);background:var(--warn-bg)
 .scorecard td a:hover{border-bottom-color:var(--new)}
 .zoom-overlay{position:fixed;inset:0;z-index:30;background:color-mix(in srgb,var(--bg) 90%,transparent);overflow:auto;padding:max(16px,env(safe-area-inset-top,0px)) 16px 24px;cursor:zoom-out}
 .zoom-overlay img{display:block;max-width:none;width:auto;margin:0 auto;background:var(--plate);box-shadow:0 2px 24px rgba(0,0,0,.35)}
-@media (max-width:1100px){.facts.about{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media (max-width:1000px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.facts.about,.facts.marks{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:1000px){.facts,.facts.marks{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){
   .cmp,.read{grid-template-columns:minmax(0,1fr)}
   header.top h1{font-size:28px}
 }
-@media (max-width:520px){.facts,.facts.about{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.facts,.facts.about,.facts.marks{grid-template-columns:repeat(2,minmax(0,1fr))}}
 """
 
 ZOOM_JS = """
@@ -154,7 +156,8 @@ MARKS = [
     ("Unchanged", "ok", "no value differs."),
     ("Slight change", "info", f"the largest change is below {ci.SLIGHT_PCT:g}%."),
     ("Visible change", "warn", f"the largest change is {ci.SLIGHT_PCT:g}% to {ci.LARGE_PCT:g}%."),
-    ("Large change", "bad", f"the largest change is above {ci.LARGE_PCT:g}%, or a statistical test changes significance or direction."),
+    ("Large change", "large", f"the largest change is above {ci.LARGE_PCT:g}%, and the article's conclusions still hold."),
+    ("Contradicting finding", "bad", "a statistical test changes significance, or an effect changes sign."),
 ]
 
 def item_section(item: ci.Item, figures_dir: str, published_dir: str) -> str:
@@ -232,20 +235,18 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
     best = max(items, key=lambda it: it.peak[0])
     broken = sum(1 for s in bundle["table3"]["text_statements"] if abs(s["corrected"] - s["shipped"]) > 0.005)
     words = {1: "One sentence", 2: "Two sentences", 3: "Three sentences"}
-    none_changed = not (flips or shifts or signs)
+    none_changed = not (flips or signs)
     sections = "".join(item_section(it, figures_dir, published_dir) for it in items)
     nav_items = "".join(f'<a href="#{anchor(it)}">{short(it)}</a>' for it in items)
 
     methods = (f" {words.get(broken, f'{broken} sentences')} of the Methods text next to Table 3 would need new numbers, because the fixed "
                "angular-velocity calculation changes the velocities that table counts." if broken else "")
     outside = [short(it) for it in items if it.outside_v1]
-    outside_text = (f" Part of the difference in {ci.names_of(outside)} is not v1.0's: the published item disagrees with the article's own rows, appendices or "
-                    "figures, or with the output of the authors' released code, as each note says." if outside else "")
-    result_tiles = tiles([
-        ("Large change", counts["Large change"], f"of {len(items)} items"),
-        ("Visible change", counts["Visible change"], f"of {len(items)} items"),
-        ("Slight change", counts["Slight change"], f"of {len(items)} items"),
-        ("Unchanged", counts["Unchanged"], f"of {len(items)} items"),
+    outside_text = (f" Part of the difference in {ci.names_of(outside)} is not v1.0's: the published item disagrees with the article's own numbers or with the "
+                    "authors' own output (see the Why of each)." if outside else "")
+    mark_tiles = tiles([(mark, counts[mark], f"of {len(items)} items")
+                        for mark in ("Contradicting finding", "Large change", "Visible change", "Slight change", "Unchanged")], "marks")
+    result_tiles = mark_tiles + tiles([
         ("Tests changing significance", flips, f"of {len(rows)}; {shifts} change effect-size band, {signs} change direction"),
         ("Top-ranked detector changes", f"{leader_changes} of {len(friedman)}", "Friedman tests in which the top-ranked detector differs between the two sides"),
         ("Tables that change", f"{len(changed_tables)} of {n_tables}", " &middot; ".join(f"{short(it)}: {it.cells[0]} of {it.cells[1]} {it.cells[2]}" for it in changed_tables)),
@@ -253,8 +254,8 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
     ])
     summary = f"""
 <section id="summary"><h2>What changed</h2>
-<div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a large change."}</b>
-{"No test behind Fig. 2-6 changes significance, effect-size category or direction. " if none_changed else ""}What moves is detector-level: event counts, timing offsets, hit rates and
+<div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a contradicting finding."}</b>
+{"No test behind Fig. 2-6 changes significance or the sign of an effect. " if none_changed else ""}What moves is detector-level: event counts, timing offsets, hit rates and
 d&prime; of individual detectors, and the velocity coverage in Table 3.{methods}{outside_text}</p></div>
 {result_tiles}
 <h3>Item by item</h3>
