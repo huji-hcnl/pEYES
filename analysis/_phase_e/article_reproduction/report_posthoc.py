@@ -25,6 +25,7 @@ POSTHOC_LABEL = {("Friedman", "block"): "Nemenyi, block-aware (correct)",
                  ("Kruskal-Wallis", "article"): "Dunn, Bonferroni (as printed, correct)"}
 REFERENCE = f"{ph.REFERENCE_MARGIN_SD:g}"
 PLUS_MINUS = "±"
+PAIR_ARROW = "&rarr;"
 OUTCOME_CHIP = {"both": ("holds either way", "ok"), "only_correct": ("holds only with the correct test", "ok"),
                 "only_printed": ("breaks with the correct test", "bad"), "neither": ("not supported either way", "warn")}
 
@@ -34,7 +35,13 @@ def ratio_chip(ok: int, n: int) -> str:
 
 
 def analyze_all(bundles: Dict[str, dict]) -> Dict[str, dict]:
-    return {ds: ph.analyze(ds, bundles[ds]["omnibus"]) for ds in DATASETS}
+    """ Both datasets' analyses. The paired Wilcoxon p-values of the tests whose top-ranked detector changes are Holm-adjusted across all of those
+    tests, over both datasets (`ph.analyze` adjusts within one dataset only). """
+    results = {ds: ph.analyze(ds, bundles[ds]["omnibus"]) for ds in DATASETS}
+    focus = [f for ds in DATASETS for f in results[ds]["engbert"]["focus"]]
+    for entry, adjusted in zip(focus, ph.holm([f["arms"]["new"]["p_direct"] for f in focus]) if focus else []):
+        entry["p_direct_holm_new"] = adjusted
+    return results
 
 
 def printed_text(printed) -> str:
@@ -377,7 +384,7 @@ functions, to see whether that matters. The Kruskal-Wallis tables (Appendix F3 t
 exactly) and below it with the block-aware test. "Order of the pair reverses" compares which detector is ahead: by the pooled ranks the article's test compares against the
 within-recording ranks of the correct one. For every significant pair under either test the detector ahead also has the higher mean and the higher median score.
 Over all {all_new["cells"]} cells of all 36 Friedman tests (the printed ones plus the f1 tests) v1.0 gives {all_new["ns_to_sig"]} cells that become significant and {all_new["sig_to_ns"]} that
-loses significance (published code: {all_pub["ns_to_sig"]} and {all_pub["sig_to_ns"]}).</p>
+{"lose" if all_new["sig_to_ns"] != 1 else "loses"} significance (published code: {all_pub["ns_to_sig"]} and {all_pub["sig_to_ns"]}).</p>
 {by_table_rows(results, facts)}
 
 <h3>Statements of the article that rest on these tables<span class="ref">{len(entries)} checks, {len(stated)} stated by the article</span></h3>
@@ -604,6 +611,41 @@ def flip_table(flips: List[dict]) -> str:
                  [flip_row(f) for f in order], classes="wrap")
 
 
+def clear_flip_description(facts: dict) -> str:
+    """ What the clear flips are (one p-value below 0.001 and the other above 0.05, with the correct post-hoc tests): which test family they come
+    from, and how many involve Engbert or NH. """
+    clear = facts["clear_flips"]
+    n_friedman = sum(1 for f in clear if f["test"] == "Friedman")
+    n_dunn = len(clear) - n_friedman
+    plural = "s" if n_friedman != 1 else ""
+    where = ("all Dunn cells on temporal alignment" if n_friedman == 0 else f"{n_friedman} Friedman post-hoc cell{plural}" if n_dunn == 0
+             else f"{n_dunn} Dunn cells on temporal alignment and {n_friedman} Friedman post-hoc cell{plural}")
+    involving = sum(1 for f in clear if ph.ENGBERT in f["pair"] or "nh" in f["pair"])
+    who = " that involve Engbert or NH" if involving == len(clear) else f"; {involving} of them involve Engbert or NH"
+    return where + who
+
+
+def clear_flip_kinds(facts: dict) -> tuple:
+    """ The sentences about what the clear flips change, from the flips themselves: the Friedman ones are named, the Dunn ones are about timing
+    distributions, and whether any reverses which detector is better. """
+    clear = facts["clear_flips"]
+    friedman = [f for f in clear if f["test"] == "Friedman"]
+    n_dunn = len(clear) - len(friedman)
+    parts = []
+    if not friedman:
+        parts.append("None comes from a Friedman post-hoc test, so the choice of Friedman post-hoc test does not touch them.")
+    else:
+        named = "; ".join(f'{esc(f["measure"])}, GT {esc(f["gt"])}, {esc(det_name(f["pair"][0]))} vs {esc(det_name(f["pair"][1]))}: '
+                          f'p {fp(f["p_pub"])} {PAIR_ARROW} {fp(f["p_new"])}' for f in friedman)
+        parts.append(f"{len(friedman)} of them {'comes' if len(friedman) == 1 else 'come'} from a Friedman post-hoc test ({named}), so the choice of Friedman "
+                     "post-hoc test can matter for it.")
+    reversing = sum(1 for f in clear if f["kind"] == "reversed")
+    changes = (["each Dunn flip changes whether two timing distributions differ"] if n_dunn else []) + (
+        ["each Friedman flip changes whether two detectors score differently"] if friedman else [])
+    return (" ".join(parts), ("None of the clear flips changes which detector is better" if not reversing else f"{reversing} of the clear flips reverse which detector is better")
+            + "; " + " and ".join(changes) + ".")
+
+
 def section_flips(results: Dict[str, dict], facts: dict) -> str:
     flips, clear = facts["flips"], facts["clear_flips"]
 
@@ -612,13 +654,13 @@ def section_flips(results: Dict[str, dict], facts: dict) -> str:
 
     near_c, total_c = facts["borderline"]["block"]
     near_a, total_a = facts["borderline"]["article"]
-    kinds = Counter(f["test"] for f in clear)
     involved = Counter(d for f in clear for d in set(f["pair"]) if d in (ph.ENGBERT, "nh"))
     n_lo, n_hi = facts["kw_n"] or (0, 0)
-    where = ("all in the Dunn tests on temporal alignment" if facts["clear_all_dunn"]
-             else "spread over " + ", ".join(f"{n} in the {k} tests" for k, n in kinds.items()))
-    involves = (f" and every one involves Engbert or NH ({', '.join(f'{det_name(d)} in {involved[d]} of {len(clear)}' for d in (ph.ENGBERT, 'nh'))})"
-                if facts["clear_engbert_or_nh"] else "")
+    description = clear_flip_description(facts)
+    involves_split = (f" ({', '.join(f'{det_name(d)} in {involved[d]} of {len(clear)}' for d in (ph.ENGBERT, 'nh'))})" if facts["clear_engbert_or_nh"] else "")
+    source_text, change_text = clear_flip_kinds(facts)
+    dunn_text = (f" Each Dunn test compares {n_lo:,} to {n_hi:,} matched timing errors (all seven detectors together) as if they were independent, so it can register "
+                 "boundary shifts of a fraction of a sample." if any(f["test"] != "Friedman" for f in clear) else "")
     return f"""
 <h3 id="flips">Pairwise cells that change significance<span class="ref">Appendices D3 to H4, I3 to I6, K4, K5</span></h3>
 <p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against v1.0, at p = 0.05. With the correct post-hoc tests
@@ -628,9 +670,7 @@ def section_flips(results: Dict[str, dict], facts: dict) -> str:
 {flip_summary_table(results)}
 <div class="callout"><p><b>The flips come in two kinds.</b> In the Friedman post-hoc tables (agreement and sensitivity measures), {near_c} of the {total_c} flips with the correct test and
 {near_a} of the {total_a} with the article's are borderline: both p-values lie between 0.01 and 0.10, so a marker changes while the evidence hardly does.
-The {len(clear)} clear flips (one p-value below 0.001, the other above 0.05) are {where}{involves}; none comes from a Friedman post-hoc test, so the choice of Friedman post-hoc test does not touch them.
-Each Dunn test compares {n_lo:,} to {n_hi:,} matched timing errors (all seven detectors together) as if they were independent, so it can register boundary shifts of a fraction of a sample. None of the clear
-flips changes which detector is better; each changes whether two timing distributions differ.</p></div>
+The {len(clear)} clear flips (one p-value below 0.001, the other above 0.05) are {description}{involves_split}. {source_text}{dunn_text} {change_text}</p></div>
 <h4 class="sub">The {len(clear)} clear flips</h4>
 {flip_table(clear)}
 <details><summary>All {len(flips)} flipping cells, both post-hoc procedures</summary><div class="inner">{flip_table(flips)}</div></details>"""
