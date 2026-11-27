@@ -118,3 +118,28 @@ class TestPixelUtils(unittest.TestCase):
         self.assertEqual(np.pi, calculate_azimuth(p1=(1, 0), p2=(-1, 0), use_radians=True))
         self.assertEqual(np.pi * 5 / 4, calculate_azimuth(p1=(1, 0), p2=(0, 1), use_radians=True))
         self.assertEqual(np.pi * 3 / 4, calculate_azimuth(p1=(1, 0), p2=(0, 1), use_radians=True, zero_direction='N'))
+
+
+class TestCalculateAccelerations(unittest.TestCase):
+
+    def test_constant_acceleration_along_x(self):
+        """ Positions 0, 1, 3, 6 px at 1 s steps have speeds 1, 2, 3 px/s and so a constant 1 px/s^2. """
+        acc = calculate_accelerations(np.array([0., 1., 3., 6.]), np.zeros(4), np.array([0., 1000., 2000., 3000.]))
+        np.testing.assert_array_equal([np.nan, np.nan, 1.0, 1.0], acc)
+
+    def test_magnitude_combines_both_axes(self):
+        """ Velocity (3, 4) -> (3, 4) -> (6, 8) px/s gives accelerations 0 and sqrt(3^2 + 4^2) = 5 px/s^2. """
+        acc = calculate_accelerations(
+            np.array([0., 3., 6., 12.]), np.array([0., 4., 8., 16.]), np.array([0., 1000., 2000., 3000.])
+        )
+        np.testing.assert_array_equal([np.nan, np.nan, 0.0, 5.0], acc)
+
+    def test_time_is_converted_from_milliseconds(self):
+        """ 0.5 s steps: speeds 2 and 6 px/s change by 4 px/s over 0.5 s, i.e. 8 px/s^2. """
+        acc = calculate_accelerations(np.array([0., 1., 4.]), np.zeros(3), np.array([0., 500., 1000.]))
+        np.testing.assert_array_equal([np.nan, np.nan, 8.0], acc)
+
+    def test_length_mismatch_is_rejected(self):
+        """ xs, ys and ts must be the same length. """
+        with self.assertRaises(ValueError):
+            calculate_accelerations(np.zeros(3), np.zeros(3), np.zeros(2))
