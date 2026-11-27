@@ -39,6 +39,7 @@ _HELPERS = {
     "lund2013": "analysis._phase_e.article_reproduction.lund2013_helpers",
     "hfc": "analysis._phase_e.article_reproduction.hfc_helpers",
 }
+PEAK_ACCELERATION_COL = "peak_acceleration_deg_s2"
 _PRIVATE_ATTRS = ("_metadata", "_sr", "_name")
 
 
@@ -156,11 +157,27 @@ def _as_labels(values: np.ndarray) -> np.ndarray:
     values = np.asarray(values)
     if values.dtype.kind == "f" and np.isnan(values).any():
         return values.astype(np.float64)
-    return values.astype(np.int8)
+    cast = values.astype(np.int8)
+    if not np.array_equal(cast, values):
+        raise ValueError("int8 cast of label values is lossy")
+    return cast
 
 
 def _events_of(events: pd.DataFrame, key: tuple) -> list:
     return list(events[key].dropna().values.flatten())
+
+
+def _peak_acceleration(event: Any) -> float:
+    values = np.asarray(event.accelerations("deg"), dtype=np.float64)
+    if values.size == 0 or np.isnan(values).all():
+        return float("nan")
+    return float(np.nanmax(values))
+
+
+def summarize(event_list: list) -> pd.DataFrame:
+    summary = peyes.summarize_events(event_list)
+    summary[PEAK_ACCELERATION_COL] = np.array([_peak_acceleration(e) for e in event_list], dtype=np.float64)
+    return summary
 
 
 def library_versions() -> Dict[str, str]:
@@ -187,12 +204,15 @@ def run(arm: str, dataset_name: str, trials: Optional[List[int]], expect_root: s
     annotators = [a for a in u.DATASET_ANNOTATORS[dataset_name] if a in dataset.columns]
     detectors = build_detectors(arm, dataset_name)
 
+    full_trials = sorted(int(t) for t in all_trials)
     result: dict = {
         "arm": arm, "dataset": dataset_name, "trials": [int(t) for t in trials],
         "env": {
             **library_versions(), "git_head": git_head(expect_root), "peyes_file": peyes_file,
             "analysis_base_dir": u.BASE_DIR, "expect_root": os.path.abspath(expect_root),
             "detector_classes": {k: type(d).__name__ for k, d in detectors.items()},
+            "detector_params": {k: detector_params(d) for k, d in detectors.items()},
+            "all_trials": full_trials, "subset": sorted(int(t) for t in trials) != full_trials,
         },
         "detectors": {k: {} for k in detectors}, "raters": {a: {} for a in annotators}, "timings": {},
     }
@@ -208,13 +228,13 @@ def run(arm: str, dataset_name: str, trials: Optional[List[int]], expect_root: s
             meta = {k: v for k, v in captured[name].items() if k != cnst.RUNTIME_STR}
             result["detectors"][name][int(tr)] = {
                 "labels": _as_labels(labels[key].to_numpy()), "metadata": meta,
-                "summary": peyes.summarize_events(_events_of(events, key)),
+                "summary": summarize(_events_of(events, key)),
             }
         for annot in annotators:
             key = (tr, annot, 1)
             result["raters"][annot][int(tr)] = {
                 "labels": _as_labels(labels[key].to_numpy()),
-                "summary": peyes.summarize_events(_events_of(events, key)),
+                "summary": summarize(_events_of(events, key)),
             }
         result["timings"][int(tr)] = time.time() - start
         print(f"[{i}/{len(trials)}] trial {tr}: {result['timings'][int(tr)]:.1f}s", flush=True)

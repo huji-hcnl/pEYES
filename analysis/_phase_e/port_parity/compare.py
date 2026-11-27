@@ -5,7 +5,12 @@ Detector names are matched after stripping a trailing `_pub` / `_new`. Labels ar
 equality, metadata dicts exactly, event summaries with `assert_frame_equal(check_exact=True)` (dtypes and NaN
 positions included); human raters likewise. Exit code is non-zero on any mismatch, except for detectors listed in
 `--expect-differ`, which must differ (an identical pair there is a failure, guarding against vacuous comparisons).
-`--expect-differ` also takes `rater:RA` or `raters`. Zero compared items, or differing trial sets, also fail.
+`--expect-differ` also takes `rater:RA` or `raters`, and the report lists per category (labels / metadata /
+summary / raters) what differed. Floats are compared bitwise (-0.0 != 0.0) and container types must match.
+Zero compared samples or cells, differing trial sets, dumps from the same source (git head, peyes file and arm; see
+`--allow-same-source`), subset dumps (`--allow-subset`) and differing detector hyperparameters
+(`--allow-param-diff`) also fail. A summary column present in only one dump, or dumps without stored
+hyperparameters or trial lists (older tool), are reported as WARNINGs.
 
 Usage:
     python -m analysis._phase_e.port_parity.compare a.pkl b.pkl [--expect-differ ivt,ivvt] [--json out.json]
@@ -46,19 +51,40 @@ def _canonical_items(group: Dict[str, Dict[int, dict]]) -> Dict[str, Dict[int, d
     return out
 
 
-def values_equal(a: Any, b: Any) -> bool:
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(values_equal(a[k], b[k]) for k in a)
-    if isinstance(a, (list, tuple, np.ndarray)) or isinstance(b, (list, tuple, np.ndarray)):
-        a_arr, b_arr = np.asarray(a), np.asarray(b)
-        if a_arr.shape != b_arr.shape or a_arr.dtype != b_arr.dtype:
+def float_equal(a: Any, b: Any) -> bool:
+    a_nan, b_nan = bool(np.isnan(a)), bool(np.isnan(b))
+    if a_nan or b_nan:
+        return a_nan and b_nan
+    return bool(np.float64(a).view(np.int64) == np.float64(b).view(np.int64))
+
+
+def _array_equal(a: np.ndarray, b: np.ndarray) -> bool:
+    if a.shape != b.shape or a.dtype != b.dtype:
+        return False
+    if a.dtype.kind == "O":
+        return all(values_equal(x, y) for x, y in zip(a.ravel().tolist(), b.ravel().tolist()))
+    if a.dtype.kind == "f":
+        a_nan, b_nan = np.isnan(a), np.isnan(b)
+        if not np.array_equal(a_nan, b_nan):
             return False
-        if a_arr.dtype.kind == "f":
-            return bool(np.array_equal(a_arr, b_arr, equal_nan=True))
-        return bool(np.array_equal(a_arr, b_arr))
-    if isinstance(a, float) and isinstance(b, float) and np.isnan(a) and np.isnan(b):
-        return True
-    return type(a) is type(b) and bool(a == b)
+        ints = f"i{a.dtype.itemsize}"
+        keep = ~a_nan
+        return bool(np.array_equal(np.ascontiguousarray(a).view(ints)[keep], np.ascontiguousarray(b).view(ints)[keep]))
+    return bool(np.array_equal(a, b))
+
+
+def values_equal(a: Any, b: Any) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(values_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(values_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray):
+        return _array_equal(a, b)
+    if isinstance(a, (float, np.floating)):
+        return float_equal(a, b)
+    return bool(a == b)
 
 
 def metadata_diff(a: dict, b: dict) -> List[str]:
@@ -78,40 +104,36 @@ def label_diff(a: np.ndarray, b: np.ndarray) -> Tuple[int, Optional[int]]:
 
 
 def _series_equal(a: pd.Series, b: pd.Series) -> bool:
-    """Exact, NaN-aware equality that also looks inside object cells (tuples/arrays holding NaN)."""
-    if a.dtype != b.dtype or len(a) != len(b) or not a.index.equals(b.index):
+    """Exact equality: floats bitwise (NaN == NaN only when both NaN), object cells compared recursively."""
+    if a.dtype != b.dtype or len(a) != len(b) or not a.index.identical(b.index):
         return False
-    if a.dtype.kind != "O":
-        try:
-            pdt.assert_series_equal(a, b, check_exact=True)
-            return True
-        except AssertionError:
-            return False
-    return all(values_equal(x, y) for x, y in zip(a.tolist(), b.tolist()))
+    if a.dtype.kind in "fO":
+        return _array_equal(a.to_numpy(), b.to_numpy())
+    try:
+        pdt.assert_series_equal(a, b, check_exact=True)
+        return True
+    except AssertionError:
+        return False
 
 
 def summary_diff(a: pd.DataFrame, b: pd.DataFrame) -> Dict[str, Any]:
-    """
-    Empty dict when identical; otherwise differing columns with max abs difference where numeric.
-    `assert_frame_equal(check_exact=True)` decides first; its failure is re-checked cell by cell only to absorb
-    NaN-holding containers in object columns (e.g. `center_pixel`), which it always reports as different.
-    """
-    try:
-        pdt.assert_frame_equal(a, b, check_exact=True)
-        return {}
-    except AssertionError as err:
-        message = str(err).splitlines()[0]
-    same_layout = list(a.columns) == list(b.columns) and a.shape == b.shape and a.index.equals(b.index)
-    cols = {}
+    """Empty dict when identical (layout, names, dtypes and every cell, bitwise); otherwise the differing columns."""
+    same_layout = (
+        a.shape == b.shape and a.columns.identical(b.columns) and a.index.identical(b.index)
+        and list(a.dtypes) == list(b.dtypes)
+    )
     if same_layout:
         cols = {str(c): _max_abs(a[c], b[c]) for c in a.columns if not _series_equal(a[c], b[c])}
         if not cols:
             return {}
+        return {"message": "column values differ", "columns": cols}
     return {
-        "message": message, "columns": cols,
+        "message": "layout differs (shape, column or index names, order or dtypes)", "columns": {},
         "only_in_a": [str(c) for c in a.columns if c not in b.columns],
         "only_in_b": [str(c) for c in b.columns if c not in a.columns],
         "shape": [list(a.shape), list(b.shape)],
+        "columns_names": [str(a.columns.names), str(b.columns.names)],
+        "index_names": [str(a.index.names), str(b.index.names)],
     }
 
 
@@ -132,10 +154,24 @@ class Tally:
         self.cells = 0
         self.mismatch: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self.details: List[dict] = []
+        self.warnings: List[str] = []
+        self.param_diffs: List[str] = []
 
     def record(self, who: str, category: str, trial: int, detail: Any) -> None:
         self.mismatch[who][category] += 1
         self.details.append({"who": who, "category": category, "trial": trial, "detail": detail})
+
+
+def _common_columns(a: pd.DataFrame, b: pd.DataFrame, who: str, tally: Tally) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    only_a = [str(c) for c in a.columns if c not in b.columns]
+    only_b = [str(c) for c in b.columns if c not in a.columns]
+    if not only_a and not only_b:
+        return a, b
+    note = f"{who}: summary columns in one dump only (not compared) A={only_a} B={only_b}"
+    if note not in tally.warnings:
+        tally.warnings.append(note)
+    common = [c for c in a.columns if c in b.columns]
+    return a[common], b[common]
 
 
 def _compare_group(
@@ -158,12 +194,64 @@ def _compare_group(
                 bad_keys = metadata_diff(ia["metadata"], ib["metadata"])
                 if bad_keys:
                     tally.record(who, "metadata", tr, {"keys": bad_keys})
-            sdiff = summary_diff(ia["summary"], ib["summary"])
+            sum_a, sum_b = _common_columns(ia["summary"], ib["summary"], who, tally)
+            sdiff = summary_diff(sum_a, sum_b)
             if sdiff:
                 tally.record(who, "summary", tr, sdiff)
 
 
-def compare(a: dict, b: dict, expect_differ: List[str]) -> Tuple[Tally, List[str]]:
+def _canonical_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return canonical(value)
+    if isinstance(value, dict):
+        return {k: _canonical_value(v) for k, v in value.items()}
+    return value
+
+
+def param_diffs(a: dict, b: dict) -> Optional[List[str]]:
+    """Per-detector hyperparameter differences, or None when either dump stores no hyperparameters."""
+    pa, pb = a["env"].get("detector_params"), b["env"].get("detector_params")
+    if pa is None or pb is None:
+        return None
+    pa, pb = _canonical_items(pa), _canonical_items(pb)
+    diffs = []
+    for name in sorted(pa.keys() | pb.keys()):
+        if name not in pa or name not in pb:
+            diffs.append(f"{name}: hyperparameters stored in one dump only")
+            continue
+        da, db = _canonical_value(pa[name]), _canonical_value(pb[name])
+        for key in sorted(da.keys() | db.keys()):
+            if key in da and key in db and values_equal(da[key], db[key]):
+                continue
+            diffs.append(f"{name}.{key}: A={da.get(key, '<missing>')!r} B={db.get(key, '<missing>')!r}")
+    return diffs
+
+
+def _provenance_problems(a: dict, b: dict, allow_same_source: bool, allow_subset: bool, tally: Tally) -> List[str]:
+    problems = []
+    ea, eb = a["env"], b["env"]
+    same_source = all(ea.get(k) == eb.get(k) for k in ("git_head", "peyes_file")) and a["arm"] == b["arm"]
+    if same_source and not allow_same_source:
+        problems.append("both dumps have the same git_head, peyes_file and arm (use --allow-same-source)")
+    full_a, full_b = ea.get("all_trials"), eb.get("all_trials")
+    if full_a is None or full_b is None:
+        tally.warnings.append("dumps without a stored full trial list (older tool): subset status not verified")
+        return problems
+    if sorted(full_a) != sorted(full_b):
+        problems.append("stored full trial lists differ between dumps")
+    is_subset = (
+        ea.get("subset") or eb.get("subset")
+        or sorted(a["trials"]) != sorted(full_a) or sorted(b["trials"]) != sorted(full_b)
+    )
+    if is_subset and not allow_subset:
+        problems.append("a dump covers only a subset of the dataset's trials (use --allow-subset)")
+    return problems
+
+
+def compare(
+        a: dict, b: dict, expect_differ: List[str], allow_same_source: bool = False, allow_subset: bool = False,
+        allow_param_diff: bool = False,
+) -> Tuple[Tally, List[str]]:
     problems: List[str] = []
     if sorted(a["trials"]) != sorted(b["trials"]):
         return Tally(), [f"trial sets differ: {sorted(a['trials'])} vs {sorted(b['trials'])}"]
@@ -176,27 +264,42 @@ def compare(a: dict, b: dict, expect_differ: List[str]) -> Tuple[Tally, List[str
     if a["raters"].keys() != b["raters"].keys():
         return Tally(), [f"rater sets differ: {sorted(a['raters'])} vs {sorted(b['raters'])}"]
     tally = Tally()
+    problems += _provenance_problems(a, b, allow_same_source, allow_subset, tally)
+    diffs = param_diffs(a, b)
+    if diffs is None:
+        tally.warnings.append("detector hyperparameters were not compared (not stored in one or both dumps)")
+    else:
+        tally.param_diffs = diffs
+        if diffs and not allow_param_diff:
+            problems.append(f"detector hyperparameters differ ({len(diffs)}; use --allow-param-diff)")
     _compare_group("", det_a, det_b, trials, True, tally)
     _compare_group("rater:", a["raters"], b["raters"], trials, False, tally)
 
     unknown = [d for d in expect_differ if d not in det_a and d not in {f"rater:{r}" for r in a["raters"]}]
     if unknown:
         problems.append(f"--expect-differ names not in dumps: {unknown}")
-    for name in sorted(det_a):
-        n_mismatch = sum(tally.mismatch[name].values())
-        if name in expect_differ and n_mismatch == 0:
-            problems.append(f"{name}: expected to differ but is identical")
-        if name not in expect_differ and n_mismatch:
-            problems.append(f"{name}: {n_mismatch} mismatches")
-    for name in sorted(a["raters"]):
-        n_mismatch = sum(tally.mismatch[f"rater:{name}"].values())
-        if f"rater:{name}" in expect_differ and n_mismatch == 0:
-            problems.append(f"rater:{name}: expected to differ but is identical")
-        if f"rater:{name}" not in expect_differ and n_mismatch:
-            problems.append(f"rater:{name}: {n_mismatch} mismatches")
-    if sum(tally.items.values()) == 0:
-        problems.append("nothing compared")
+    whos = sorted(det_a) + [f"rater:{r}" for r in sorted(a["raters"])]
+    for who in whos:
+        n_mismatch = sum(tally.mismatch[who].values())
+        if who in expect_differ and n_mismatch == 0:
+            problems.append(f"{who}: expected to differ but is identical")
+        if who not in expect_differ and n_mismatch:
+            problems.append(f"{who}: {n_mismatch} mismatches")
+    if tally.samples == 0:
+        problems.append("nothing compared: 0 label samples")
+    if tally.cells == 0:
+        problems.append("nothing compared: 0 summary cells")
     return tally, problems
+
+
+def differ_audit(tally: Tally, whos: List[str]) -> Dict[str, Dict[str, List[str]]]:
+    """Per waived name: categories that differed and categories that matched."""
+    audit: Dict[str, Dict[str, List[str]]] = {}
+    for who in whos:
+        categories = ("labels", "summary") if who.startswith("rater:") else ("labels", "metadata", "summary")
+        differed = [c for c in categories if tally.mismatch.get(who, {}).get(c, 0)]
+        audit[who] = {"differed": differed, "identical": [c for c in categories if c not in differed]}
+    return audit
 
 
 def print_report(tally: Tally, a: dict, b: dict, expect_differ: List[str]) -> None:
@@ -214,10 +317,18 @@ def print_report(tally: Tally, a: dict, b: dict, expect_differ: List[str]) -> No
         n_bad = sum(m.values())
         verdict = ("DIFFERS (expected)" if who in expect_differ else "DIFFERS") if n_bad else "identical"
         print(f"{who:<18}{m.get('labels', 0):>8}{m.get('metadata', 0):>10}{m.get('summary', 0):>9}  {verdict}")
+    if expect_differ:
+        print("expect-differ audit (waived names, by category):")
+        for who, cats in differ_audit(tally, expect_differ).items():
+            print(f"  {who}: differed={cats['differed']} identical={cats['identical']}")
     for d in tally.details[:40]:
         print(f"  {d['who']} trial {d['trial']} {d['category']}: {d['detail']}")
     if len(tally.details) > 40:
         print(f"  ... {len(tally.details) - 40} more (see --json)")
+    for diff in tally.param_diffs:
+        print(f"  PARAM DIFF {diff}")
+    for w in tally.warnings:
+        print(f"WARNING: {w}")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -229,18 +340,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="comma-separated detector names (suffixes stripped), `rater:RA`, or `raters` for all raters",
     )
     ap.add_argument("--json", default=None)
+    ap.add_argument("--allow-same-source", action="store_true", help="permit dumps from the same git head, file and arm")
+    ap.add_argument("--allow-subset", action="store_true", help="permit dumps covering a subset of the dataset's trials")
+    ap.add_argument("--allow-param-diff", action="store_true", help="report, but do not fail on, hyperparameter differences")
     args = ap.parse_args(argv)
 
     expect = [canonical(s.strip()) for s in args.expect_differ.split(",") if s.strip()]
     a, b = load(args.a), load(args.b)
     if "raters" in expect:
         expect = [e for e in expect if e != "raters"] + [f"rater:{r}" for r in a["raters"]]
-    tally, problems = compare(a, b, expect)
+    tally, problems = compare(a, b, expect, args.allow_same_source, args.allow_subset, args.allow_param_diff)
     if tally.items:
         print_report(tally, a, b, expect)
     if args.json:
         payload = {
-            "a": args.a, "b": args.b, "expect_differ": expect, "problems": problems,
+            "a": args.a, "b": args.b, "expect_differ": expect, "problems": problems, "warnings": tally.warnings,
+            "param_diffs": tally.param_diffs, "expect_differ_audit": differ_audit(tally, expect),
             "items": dict(tally.items), "samples": tally.samples, "cells": tally.cells,
             "mismatch": {k: dict(v) for k, v in tally.mismatch.items()}, "details": tally.details,
         }
