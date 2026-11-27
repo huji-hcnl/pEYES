@@ -12,6 +12,13 @@ from peyes._utils.vector_utils import get_chunk_indices
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
 
 
+def _nan_reduce(reduce, values: np.ndarray) -> float:
+    """ `reduce` (a NaN-ignoring numpy reduction) of `values`, or NaN without a RuntimeWarning if none is finite. """
+    if np.all(np.isnan(values)):
+        return np.nan
+    return float(reduce(values))
+
+
 class BaseEvent(ABC):
 
     _LABEL: EventLabelEnum
@@ -164,7 +171,7 @@ class BaseEvent(ABC):
     @property
     def peak_acceleration(self) -> float:
         """  Returns the maximum (absolute) acceleration during the event (visual degree / second^2)  """
-        return float(np.nanmax(self.accelerations(unit='deg')))
+        return _nan_reduce(np.nanmax, self.accelerations(unit='deg'))
 
     def get_outlier_reasons(self) -> List[str]:
         reasons = []
@@ -467,19 +474,19 @@ class BaseEvent(ABC):
     @property
     def peak_velocity(self) -> float:
         """  Returns the maximum velocity during the event (visual degree / second)  """
-        return float(np.nanmax(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmax, self.velocities(unit='deg'))
 
     @final
     @property
     def median_velocity(self) -> float:
         """  Returns the median velocity during the event (visual degree / second)  """
-        return float(np.nanmedian(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmedian, self.velocities(unit='deg'))
 
     @final
     @property
     def min_velocity(self) -> float:
         """  Returns the minimum velocity during the event (visual degree / second)  """
-        return float(np.nanmin(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmin, self.velocities(unit='deg'))
 
     def __hash__(self):
         return hash((

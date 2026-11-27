@@ -1,4 +1,5 @@
 import unittest
+import warnings
 
 import numpy as np
 
@@ -114,6 +115,15 @@ class TestEvent(unittest.TestCase):
         nh_v, _ = nh._velocities_and_accelerations(x, y, vd, ps)
         event_v = FixationEvent(t=t, x=x, y=y, viewer_distance=vd, pixel_size=ps).velocities('deg')
         np.testing.assert_allclose(event_v[1:], nh_v[1:], rtol=1e-6, atol=1e-6)
+
+    def test_velocity_features_without_finite_samples_are_nan_and_silent(self):
+        """ Guards the NaN reductions: an event with no finite velocity gives NaN features without a RuntimeWarning. """
+        e = SaccadeEvent(t=np.array([0.0]), x=np.array([10.0]), y=np.array([10.0]), viewer_distance=self._VD,
+                         pixel_size=self._PS)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            values = [e.peak_velocity, e.median_velocity, e.min_velocity, e.peak_acceleration]
+        self.assertTrue(all(np.isnan(v) for v in values))
 
     def test_overlaps(self):
         t, x, y = np.arange(21), np.full(21, 40), np.hstack([np.arange(50, 0, -5), np.arange(0, 51, 5)])
