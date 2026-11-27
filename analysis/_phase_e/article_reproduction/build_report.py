@@ -9,6 +9,7 @@ Run: python -m analysis._phase_e.article_reproduction.build_report <output.html>
 (PYTHONPATH at this worktree, PEYES_ANALYSIS_BASE_DIR at the base directory holding the pipeline caches.)
 """
 import datetime
+import math
 import os
 import pickle
 import subprocess
@@ -18,6 +19,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from analysis._phase_e.article_reproduction import published_provenance as prov
 from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction import report_posthoc as rp
 from analysis._phase_e.article_reproduction.lund2013_helpers import PROCESSED_DATA_DIR
@@ -369,6 +371,64 @@ def cells_table(cells: List[dict]) -> str:
                   th("Authors' committed output", "c")], rows)
 
 
+def _runs_text(counter: Counter) -> str:
+    return ", ".join(DETECTOR_NAMES[d] for d in DETECTOR_ORDER if counter.get(d))
+
+
+def provenance_texts(printed_all_mn_events: Optional[float]) -> Dict[str, str]:
+    """ HTML for the "Printed article versus released code" items whose cause the repository's history shows: Table 1's I-DT blink mark, the
+    Table 2 "All / MN" count, Table 4 and Fig. 6. Read at build time from the authors' committed notebook runs (published_provenance, git history)
+    and from the frozen re-runs of those two code states (provenance_results.json); an item whose source is missing is left without a cause. """
+    out = {"table1_li": "", "table2_cause": "", "table4_cause": "", "fig6_li": ""}
+    results = prov.rerun_results()
+    commits = ("<code>8ac46d5</code> (2025-05-13) changed the sampling-rate estimate, so that the 500 Hz recordings read 499.9 Hz instead of 500.0 Hz; "
+               "<code>7836b89</code> (2025-06-18) fixed REMoDNaV's minimum saccade duration, which had been set to the fixation minimum (55 ms instead of 10 ms)")
+    combined = prov.table2_combined_events()
+    if combined is not None and printed_all_mn_events is not None and combined == printed_all_mn_events:
+        out["table2_cause"] = (f" The printed {combined:,} is the combined RA and MN total, the BOTH row of the authors' own label-distribution "
+                               "output, not MN's own count.")
+    if results is not None and "blinks" in results:
+        b = results["blinks"]
+        idt = b["idt_published"]
+        out["table1_li"] = (
+            f'<li><b>Table 1: the blink mark of I-DT.</b> In the article\'s code I-DT relabeled blink samples: of the {b["blink_samples"]:,} blink samples '
+            f'({b["blink_events"]} events) on the 20 image recordings, {idt["still_blink"]} stayed blinks (one event, at the end of a trial), '
+            f'{idt["fixation"]:,} became fixation and {idt["saccade"]} saccade, so the mark rested on one event. v1.0 keeps the blink labels (D-30), '
+            'so the mark is now true.</li>')
+    origin = prov.table4_origin()
+    if origin:
+        early, late = origin["early only"], origin["late only"]
+        neither = "; ".join(
+            f'GT {gt}, {DETECTOR_NAMES.get(det, "the second annotator")} {event} {channel} {metric}: printed {p:.1f}, both runs {l:.1f}'
+            for gt, det, event, channel, metric, p, e, l in origin["neither"])
+        reruns = ""
+        if results is not None:
+            e24, l24 = results["early"]["table4_reproduced_of_24"], results["late"]["table4_reproduced_of_24"]
+            reruns = (" Re-running the two code states reproduces the printed values (of 24 per detector, early run / later run): "
+                      + ", ".join(f"{DETECTOR_NAMES[d]} {e24[d]} / {l24[d]}" for d in DETECTOR_ORDER) + ".")
+        out["table4_cause"] = (
+            f"<b>Traced cause:</b> the printed table mixes two runs of the authors' code, both in their notebook's git history. {sum(early.values())} printed values "
+            f"({_runs_text(early)}) match only the run of 2025-04-29, made before the sampling-rate change; {sum(late.values())} ({_runs_text(late)}) match only the run of "
+            f"2025-06-19, after it and after the REMoDNaV fix; {origin['both']} values are the same in both. {len(origin['neither'])} values match neither run, "
+            f"and are typos: {neither}. {commits}.{reruns}")
+    then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
+    if then and now and results is not None:
+        rerun = results["early"]["pooled_saccade_dprime_median_onset_offset"]
+        gap = prov.rerun_fig6_gap()
+
+        def pair_text(v: tuple) -> str:
+            return f"{v[0]:.3f} / {v[1]:.3f}"
+
+        out["fig6_li"] = (
+            "<li><b>Fig. 6 (and Appendix L3).</b> The published REMoDNaV panel and its pooled \"All Detectors\" dots come from an earlier code state than the "
+            f"rest of the article. The figure's notebook output has pooled saccade d' medians (onset / offset) of RA {pair_text(then['RA'])} and MN {pair_text(then['MN'])}; "
+            f"the output of the final code is RA {pair_text(now['RA'])} and MN {pair_text(now['MN'])}, which is what the article's own Fig. 5 and Appendix L3 show. "
+            f"Re-running the earlier state (REMoDNaV's minimum saccade duration unfixed, the 500 Hz recordings read as 500.0 Hz) gives RA {pair_text(rerun['RA'])} and "
+            f"MN {pair_text(rerun['MN'])}, within {math.ceil(gap * 100) / 100:.2f} of the notebook output. {commits}.</li>")
+    return out
+
+
+
 def section_reproduction(bundles: Dict[str, dict]) -> str:
     lund, hfc = bundles["lund2013"], bundles["hfc"]
     checks = lund["checks"] + hfc["checks"]
@@ -461,11 +521,14 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
     by_det_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det.most_common())
     by_det28 = Counter(c["measure"].split()[0] for c in t28_bad)
     by_det28_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det28.most_common())
+    cause = provenance_texts(all_mn["mismatched_cells"]["events"]["printed"] if "events" in all_mn["mismatched_cells"] else None)
+    table1_li, table2_cause, table4_cause, fig6_li = (cause[k] for k in ("table1_li", "table2_cause", "table4_cause", "fig6_li"))
 
     return f"""
 <section id="repro"><h2>Does the published arm reproduce the article?</h2>
-<p class="lede">A before/after comparison is only as good as its "before". The published arm is the current <code>peyes</code> code with the one
-shipped fix that changes labels (D-10, in I-DT and I-DVT) undone, run in the floor-pinned dependency set. It is checked against two references:
+<p class="lede">A before/after comparison is only as good as its "before". The published arm is the article's code (tag v0.2.2 with D-10, the one
+fix that changed labels in I-DT and I-DVT before v1.0, undone), read from frozen caches that were run in the floor-pinned dependency set and verified against
+a fresh re-run. It is checked against two references:
 the value printed in the article (to its printed precision) and the exact output the authors committed in their own notebooks.</p>
 <dl class="facts">
   <div><dt>Against the authors' committed output</dt><dd>{e_ok}/{len(exact)}<small>exact to the recorded precision</small></dd></div>
@@ -485,7 +548,8 @@ stack; they are tiny ({kw_text}).</p>
 <ul class="findings">{res_items}</ul>
 
 <h3>Printed article versus released code</h3>
-<p class="note">Each item was found by regenerating the number rather than reading it, and is independent of the fixes.</p>
+<p class="note">Each item was found by regenerating the number rather than reading it, and is independent of the fixes. Where the repository's history
+shows where a printed value comes from, the cause is given (recorded as A-18 to A-20 in <code>docs/CODE_REVIEW.md</code>).</p>
 <ul class="findings">
 <li><b>Appendix D2, Table 5: the MCC and 1-NLD columns are transposed.</b> The printed "MCC" values equal the authors' own notebook
 output for 1-NLD, and the printed "1-NLD" values equal its MCC output.</li></ul>
@@ -496,18 +560,20 @@ output for 1-NLD, and the printed "1-NLD" values equal its MCC output.</li></ul>
 which is also what the article's text claims (fixation offsets are easier to detect). W and N reproduce exactly.</li></ul>
 {t32_table}
 <ul class="findings">
+{table1_li}
 <li><b>Table 2.</b> The "All / MN" event count is printed as 6,939; the regenerated total is {all_mn_events:,}, which is also the sum of that
-annotator's per-stimulus rows ({" + ".join(f"{n:,}" for n in all_mn_parts)}). Other cells outside printed rounding: {"; ".join(t2_other) or "none"}.
+annotator's per-stimulus rows ({" + ".join(f"{n:,}" for n in all_mn_parts)}).{table2_cause} Other cells outside printed rounding: {"; ".join(t2_other) or "none"}.
 <details><summary>All regenerated cells outside printed rounding</summary><div class="inner"><ul class="findings">{"".join(t2_items)}</ul></div></details></li>
 <li><b>Table 4.</b> {len(t4_bad)} of {len(t4_all)} printed cells differ from the re-run ({by_det_text}). The re-run equals the authors' committed
-notebook output in {t4_exact_ok} of {len(t4_exact)} cells, so the printed table appears to come from a different run: {nh_text} (for example NH
+notebook output in {t4_exact_ok} of {len(t4_exact)} cells. The differences: {nh_text} (for example NH
 fixation onset, GT RA: printed 75.0%, committed and re-run 69.8%), I-DT and I-DVT differ by a few tenths, Engbert in two cells by a tenth of a hit-rate point, one I-VT RTO is printed with the
-opposite sign, and the second annotator's fixation-offset hit rate for GT RA is printed as 95.2% where the output says 98.2%.
+opposite sign, and the second annotator's fixation-offset hit rate for GT RA is printed as 95.2% where the output says 98.2%. {table4_cause}
 <details><summary>All {len(t4_bad)} cells</summary><div class="inner">{cells_table(t4_bad)}</div></details></li>
 <li><b>Appendix J1, Table 28.</b> RTO is listed without sign (absolute values), unlike Table 4. Comparing absolute values,
 {len(t28_bad)} of {len(t28_all)} cells still differ from the re-run ({by_det28_text}), again equal to the committed output: I-DT and I-DVT by a few tenths, NH for GT MN by 0.1 in RTO, and
 REMoDNaV for GT MN (printed hit rates 81.1% and 71.5%; output 82.5% and 74.0%).
 <details><summary>All {len(t28_bad)} cells</summary><div class="inner">{cells_table(t28_bad)}</div></details></li>
+{fig6_li}
 <li><b>HFC results text.</b> "82% and 84% of samples ... 753 and 750 distinct fixation events" mixes two scopes: the percentages are
 the 10 free-viewing recordings, while 753 and 750 are the fixation counts over all 70 HFC recordings. The free-viewing subset itself has 416
 and 411 fixation events (the same GT counts Table 28's source output uses).</li></ul>
@@ -598,11 +664,12 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     fixmap = [
         ("I-VT", "D-29", "Velocity thresholds were converted from deg/s to px/s with the nonlinear spatial-extent transform, so the 45 deg/s threshold ended about 5.5% too high at Lund2013 geometry.", "all I-VT rows"),
         ("I-VVT", "D-29", "Same conversion error in both the saccade (45) and smooth-pursuit (26) thresholds.", "all I-VVT rows"),
-        ("I-DT", "D-10 (already shipped)", "Trailing samples of a trial were left unlabeled. The current release already ships this fix, so the corrected arm equals it; the published arm undoes it to match the article.", "I-DT and I-DVT rows"),
-        ("I-DVT", "D-11, D-29 (+ D-10)", "Smooth-pursuit catch-all also swallowed NaN-velocity samples (D-11); its I-VT half uses the corrected threshold (D-29).", "all I-DVT rows"),
+        ("I-DT", "D-10 (shipped earlier), D-30", "Trailing samples of a trial were left unlabeled (D-10, already in the release before v1.0; the published arm undoes it to match the article). The window loop also relabeled every blink sample as fixation or saccade, so I-DT could not output blinks (D-30): v1.0 keeps the blink labels.", "I-DT and I-DVT rows; Table 1's BLI mark for I-DT, now true; I-DT's Fig. 2 agreement rises"),
+        ("I-DVT", "D-11, D-29 (+ D-10)", "Smooth-pursuit catch-all also swallowed NaN-velocity samples (D-11); its I-VT half uses the fixed threshold (D-29).", "all I-DVT rows"),
         ("Engbert", "D-16", "Axial velocity estimator deviated from Engbert and Kliegl's formula (different span and normaliser).", "all Engbert rows"),
         ("NH", "D-2, D-5, D-6, D-7, D-8", "Peak-threshold seeding used argmin instead of argmax (D-2); saccade and PSO spans overwrote blink labels (D-5); plus low-rate window, empty-slice and unbounded onset-search fixes (D-6, D-7, D-8).", "all NH rows"),
         ("REMoDNaV", "D-5, D-24", "Spans overwrote blink labels (D-5); label spans were written inclusively so consecutive events overlapped by a sample (D-24).", "all REMoDNaV rows"),
+        ("All detectors", "C-28 and loud failures", "The sampling-rate estimate is now robust to gaps, dropped samples and timestamp quantization and rounds to 0.1 Hz; it gives the same rate as before on every article recording, so it changes no article number. Unsupported sampling rates and the trial-edge NaN crash of newer scipy (NH) now stop with a clear error.", "none (no article number changes)"),
         ("Event class", "C-1", "Event.velocities() and accelerations() used a nonlinear transform that saturates near 180 deg/s.", "Table 3 only (Fig. 1 and Table 2 are unaffected)"),
     ]
     fix_rows = "".join(f'<tr><td>{a}</td><td class="mono">{b}</td><td>{c}</td><td>{d}</td></tr>' for a, b, c, d in fixmap)
@@ -702,7 +769,7 @@ the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other
 would no longer be true as written: "most (over 75%) [saccades] have a minimum velocity below" 45 deg/s becomes {fnum(s75["corrected"], 1)}%, and "28% of fixations exceed" it becomes {fnum(s28["corrected"], 1)}%.</li>
 <li><b>Fig. 1.</b> Detector event counts and amplitude distributions shift (NH saccades: median amplitude {fnum(nh_amp_pub, 2)} {arrow()} {fnum(nh_amp_new, 2)} deg; event counts {fnum(nh_counts["fixation"], 1, True)}% for NH fixations,
 {fnum(nh_counts["saccade"], 1, True)}% for NH saccades, {fnum(eng_sac, 1, True)}% for Engbert saccades); {fig1_unchanged}.</li>
-<li><b>Untouched by the fixes.</b> Table 2 (raw annotations, identical with either event constructor) and the HFC annotation statistics. I-DT differs between the arms only through D-10, which the current release already ships.</li>
+<li><b>Untouched by the fixes.</b> Table 2 (raw annotations, identical with either event constructor) and the HFC annotation statistics. I-DT differs between the arms through D-10 (shipped before v1.0) and D-30 (blink labels kept); neither can reach these two.</li>
 </ul>
 
 <h3>Effect sizes before and after, all omnibus tests</h3>
@@ -724,7 +791,7 @@ would no longer be true as written: "most (over 75%) [saccades] have a minimum v
 <ul class="findings">
 <li><b>Omnibus tests and every pairwise post-hoc cell</b> of the Friedman and Kruskal-Wallis tests were compared, with the correct post-hoc tests, at p = 0.05 (the article's tables also mark a marginal tier, p &lt; 0.075). Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks are not reproduced.</li>
 <li><b>Equivalence needs a margin, and the margin is a choice.</b> &plusmn;{rp.REFERENCE} SD (Cohen's "medium") is a convention used to count equivalent pairs; the smallest margin each pair supports is reported so any other can be applied. With 10 recordings on HFC and 14 to 20 on Lund2013, pairwise tests have little power, and "not significant" is weak evidence of no difference.</li>
-<li><b>The corrected detectors are diagnostic.</b> They live in <code>analysis/</code> and are not part of the released package; nothing here decides which fixes ship.</li>
+<li><b>v1.0 is the released package.</b> Its detectors and events are plain <code>peyes.create_detector</code> and <code>create_events</code>, with no analysis-side substitutes; the published arm is the article's code, read from frozen caches. What is compared is the article's code against the package a user installs.</li>
 <li><b>Effect-size benchmarks are conventions,</b> not properties of the data: with 7 groups and 10 to 20 recordings, every Friedman test is in the top band both before and after, so category shifts are rare by construction. The change columns show the underlying numbers.</li>
 <li>Reproduced at <code>{esc(commit)}</code>. Pipelines ran under numpy 1.26.4, pandas 2.2.3, scipy 1.11.4 (the repository's floor pins); statistics were extracted with scipy 1.18.1 and scikit-posthocs 0.16.1, because the article's own statistics helpers need <code>nan_policy</code> support that 1.11.4 lacks (the post-hoc tables still reproduce the printed ones).</li>
 </ul>
@@ -787,8 +854,8 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
     method = """
 <section id="method"><h2>How this was computed</h2>
 <dl class="defs">
-<dt>Two arms</dt><dd><b>Published</b>: I-VT, I-VVT, Engbert, NH and REMoDNaV as <code>peyes</code> builds them, plus I-DT and I-DVT with D-10 undone (verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), so the arm reproduces what the article ran (see the reproduction section). <b>Corrected</b>: the diagnostic detectors of the earlier Phase E investigations combined, at the article's hyperparameters, plus corrected event velocities (C-1) wherever they can matter.</dd>
-<dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH crashes under current scipy on some recordings.</dd>
+<dt>Two arms</dt><dd><b>Published</b>: the article's code, tag v0.2.2 with D-10 undone (verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), read from frozen caches, so the arm reproduces what the article ran (see the reproduction section). <b>v1.0</b>: the released package, plain <code>peyes.create_detector</code> and <code>create_events</code> at the article's hyperparameters, so also with the corrected event velocities (C-1) wherever they can matter.</dd>
+<dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH stops with a clear error under current scipy on 3 of the 20 image recordings (#35).</dd>
 <dt>Omnibus statistics</dt><dd>The article's own <code>analysis/statistics/</code> functions and notebook cells, unchanged: Friedman (7 detectors, recordings as blocks), Kruskal-Wallis on time differences truncated to 20 samples, one-sided Wilcoxon with the Pratt zero method. Nothing was re-implemented except the effect sizes, which are computed from the same matrices.</dd>
 <dt>Pairwise post-hoc tests</dt><dd>The correct tests are primary: the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>, detectors ranked within each recording) after each Friedman test, run through the article's own <code>_statistical_analysis</code> with only the post-hoc call swapped (<code>posthoc_corrected.py</code>), and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (the article's own, correct as it stands). The article's procedure, <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists (independent groups), is kept for comparison; it reproduces every printed marker. All p-values are scikit-posthocs'; my own code only cross-checks them, supplies the pooled ranks that define direction under the article's test, and adds Friedman's tie correction as a sensitivity check.</dd>
 <dt>Direct pair tests</dt><dd>For the tests whose top-ranked detector changes: a two-sided paired Wilcoxon signed-rank test (Pratt zeros) on the per-recording scores of Engbert and the rival, Holm-adjusted across those tests; the Hodges-Lehmann pseudo-median of the paired differences with its exact distribution-free 95% and 90% intervals (the set of shifts the signed-rank test does not reject, valid when the differences are symmetric about the shift, as the test assumes). Equivalence within a margin is two one-sided signed-rank tests at 5%, which is the same as the exact 90% interval lying inside the margin.</dd>

@@ -129,14 +129,21 @@ def table2_combined_events() -> Optional[int]:
     return None
 
 
+def rerun_results() -> Optional[dict]:
+    """ provenance_results.json under FROZEN_P0_DIR: the frozen re-runs of the two code states ("early", "late") and the blink counts ("blinks"). """
+    from analysis._phase_e.article_reproduction.lund2013_helpers import FROZEN_P0_DIR
+    path = os.path.join(FROZEN_P0_DIR, "provenance", "provenance_results.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def rerun_fig6_gap() -> Optional[float]:
     """ The largest absolute difference between the pooled saccade d' medians of the figure's notebook output (EARLY) and of the frozen re-run
     of that code state (500.0 Hz, REMoDNaV unfixed; provenance_results.json under FROZEN_P0_DIR); None if either is missing. """
-    from analysis._phase_e.article_reproduction.lund2013_helpers import FROZEN_P0_DIR
-    path = os.path.join(FROZEN_P0_DIR, "provenance", "provenance_results.json")
-    notebook = fig6_pooled_medians(EARLY)
-    if notebook is None or not os.path.exists(path):
+    notebook, results = fig6_pooled_medians(EARLY), rerun_results()
+    if notebook is None or results is None:
         return None
-    with open(path, encoding="utf-8") as f:
-        rerun = json.load(f)["early"]["pooled_saccade_dprime_median_onset_offset"]
+    rerun = results["early"]["pooled_saccade_dprime_median_onset_offset"]
     return max(abs(rerun[gt][j] - notebook[gt][j]) for gt in ("RA", "MN") for j in (0, 1))

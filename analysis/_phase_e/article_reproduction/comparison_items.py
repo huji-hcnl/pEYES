@@ -596,10 +596,10 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
     then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
     stale = bool(then and now) and all(abs(dots["all"][j] - then["RA"][j]) < 0.05 and abs(dots["all"][j] - now["RA"][j]) > 0.2 for j in (0, 1))
     gap = prov.rerun_fig6_gap()
-    fig6_tail = ("" if gap is None else f" (re-running that state gives pooled medians within {math.ceil(gap * 100) / 100:.2f} of the figure's)")
+    fig6_tail = "" if gap is None else f", to within {math.ceil(gap * 100) / 100:.2f} on the pooled medians"
     why = why_updates(moves) + (f" The published REMoDNaV and All Detectors dots come from an earlier code state: REMoDNaV's minimum saccade duration was "
-                                f"still wrong (fixed in June 2025) and the sampling rate was read as 500.0 Hz, not 499.9{fig6_tail}. They differ from the "
-                                "article's own Fig. 5 and Appendix L3." if stale else " Part of the difference is in the published figure itself.")
+                                f"still wrong (fixed in June 2025), and re-running that state with the 500 Hz recordings read as 500.0 Hz, as before May 2025, "
+                                f"matches them{fig6_tail}. They differ from the article's own Fig. 5 and Appendix L3." if stale else " Part of the difference is in the published figure itself.")
     off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
                    for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
