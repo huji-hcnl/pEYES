@@ -706,9 +706,10 @@ class EngbertDetector(BaseDetector):
     :param name: the name of the detector. Default is the class name.
     :param lambda_param: the multiplication coefficient used for calculating saccade threshold. Default is 5, as
         suggested in the original paper by Engbert & Mergethaler (2006) (note Engbert & Klielgl 2003 use lambda=6).
-    :param deriv_window_size: number of samples (including the middle sample) used to calculate the velocity, meaning
-        the velocity at time t is the difference between the sum of the `ws//2` samples after and before t, divided by
-        the window size. Default is 5, as suggested in the original paper
+    :param deriv_window_size: number of samples (including the middle sample) used to calculate the velocity, an odd
+        integer ws = 2k + 1 >= 3. The velocity at sample n is sr / (k * (k + 1)) * sum_{j=1..k}(x[n+j] - x[n-j]).
+        Default is 5, for which this is the formula of Engbert & Kliegl (2003): sr / 6 * (x[n+2] + x[n+1] - x[n-1] -
+        x[n-2]). Even or smaller windows raise a ValueError.
     """
 
     _ARTICLES = [
@@ -736,9 +737,8 @@ class EngbertDetector(BaseDetector):
         self._lambda_param = lambda_param
         if self._lambda_param <= 0:
             raise ValueError("Lambda parameter must be positive")
+        self._validate_window_size(deriv_window_size)
         self._deriv_window_size = deriv_window_size
-        if self._deriv_window_size <= 0:
-            raise ValueError("Derivation window size must be positive")
 
     @classmethod
     def get_default_params(cls) -> Dict[str, float]:
@@ -783,38 +783,39 @@ class EngbertDetector(BaseDetector):
             arr: np.ndarray, sr: float, window_size: int
     ) -> np.ndarray:
         """
-        Calculates the velocity (px/sec) along a single axis, based on the algorithm described in the original paper:
-        1. Sum values in a window of size window_size//2, *before* the current sample:
-            sum_before = arr(t-1) + arr(t-2) + ... + arr(t-ws//2)
-        2. Sum values in a window of size window_size//2, *after* the current sample:
-            sum_after = arr(t+1) + arr(t+2) + ... + arr(t+ws//2)
-        3. Calculate the difference of the signal at the current sample:
-            diff = sum_after - sum_before
-        4. Calculate the velocity as the difference multiplied by sampling rate and divided by the window size:
-            velocity = diff * sr / ws
-        5. The first and last ws//2 samples are filled with np.NaN
+        Calculates the velocity (px/sec) along a single axis, using the moving-average estimator of Engbert & Kliegl
+        (2003), generalized to any odd window size ws = 2k + 1:
+            v[n] = sr / (k * (k + 1)) * sum_{j=1..k} (x[n+j] - x[n-j])
+        For the default ws = 5 (k = 2) this is the published formula: v[n] = sr / 6 * (x[n+2] + x[n+1] - x[n-1] - x[n-2]).
+        The first and last k samples are filled with np.nan. A NaN stays local to the windows that include it.
 
         :param arr: the array of values to calculate the velocity for
         :param sr: the sampling rate
-        :param window_size: the window size
+        :param window_size: the window size, an odd integer of at least 3
 
         :return: velocity array
         """
         assert sr > 0 and np.isfinite(sr), "Sampling rate must be a positive finite number"
-        assert window_size > 0, "Window size must be positive"
-        half_ws = window_size // 2 if window_size % 2 == 0 else window_size // 2 + 1
+        EngbertDetector._validate_window_size(window_size)
+        k = (window_size - 1) // 2
         velocities = np.full_like(arr, np.nan, dtype=float)
-        # D-18: vectorized via a sliding-window sum instead of a per-sample Python loop. Each window's sum must
-        # stay local (NaN in one window shouldn't poison unrelated windows), which rules out a global cumsum -
-        # `sliding_window_view(...).sum(axis=-1)` runs the exact same per-window `np.sum` as the original loop,
-        # just batched, so it reproduces the original NaN placement and float rounding exactly (verified directly).
-        if len(arr) > 2 * half_ws:
-            window_sums = np.lib.stride_tricks.sliding_window_view(arr, half_ws).sum(axis=-1)
-            idx = np.arange(half_ws, len(arr) - half_ws)
-            sum_before = window_sums[idx - half_ws]
-            sum_after = window_sums[idx + 1]
-            velocities[idx] = (sum_after - sum_before) * sr / window_size
+        if len(arr) <= 2 * k:
+            return velocities
+        m = len(arr) - 2 * k
+        total = arr[2 * k:2 * k + m]
+        for j in range(k - 1, 0, -1):
+            total = total + arr[k + j:k + j + m]
+        for j in range(1, k + 1):
+            total = total - arr[k - j:k - j + m]
+        velocities[k:k + m] = (sr / (k * (k + 1))) * total
         return velocities
+
+    @staticmethod
+    def _validate_window_size(window_size: int) -> None:
+        if isinstance(window_size, bool) or not isinstance(window_size, (int, np.integer)):
+            raise ValueError(f"Derivation window size must be an integer, not `{window_size}`")
+        if window_size < 3 or window_size % 2 == 0:
+            raise ValueError(f"Derivation window size must be an odd integer of at least 3, not `{window_size}`")
 
     @staticmethod
     def _median_standard_deviation(arr) -> float:

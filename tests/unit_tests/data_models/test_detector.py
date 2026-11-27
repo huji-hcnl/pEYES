@@ -324,34 +324,55 @@ class TestEngbertDetector(unittest.TestCase):
         )
 
     def test_axial_velocities_matches_hand_computed_values(self):
-        """ D-18: vectorized via sliding_window_view - pin down the exact formula on a hand-checked example. """
-        arr = np.array([0.0, 1.0, 3.0, 6.0, 10.0, 15.0, 21.0])  # window_size=4 -> half_ws=2
-        velocities = EngbertDetector._axial_velocities_px(arr, sr=500.0, window_size=4)
-        self.assertTrue(np.isnan(velocities[0]))
-        self.assertTrue(np.isnan(velocities[1]))
-        self.assertTrue(np.isnan(velocities[-1]))
-        self.assertTrue(np.isnan(velocities[-2]))
-        # idx=2: sum_before=arr[0:2]=0+1=1, sum_after=arr[3:5]=6+10=16, diff=15, v=15*500/4
-        self.assertAlmostEqual(15 * 500.0 / 4, velocities[2])
-        # idx=3: sum_before=arr[1:3]=1+3=4, sum_after=arr[4:6]=10+15=25, diff=21, v=21*500/4
-        self.assertAlmostEqual(21 * 500.0 / 4, velocities[3])
-        # idx=4: sum_before=arr[2:4]=3+6=9, sum_after=arr[5:7]=15+21=36, diff=27, v=27*500/4
-        self.assertAlmostEqual(27 * 500.0 / 4, velocities[4])
+        """ Guards D-16: the default 5-sample window is the Engbert and Kliegl (2003) formula, hand-checked. """
+        arr = np.array([0.0, 1.0, 3.0, 6.0, 10.0, 15.0, 21.0, 28.0])
+        velocities = EngbertDetector._axial_velocities_px(arr, sr=500.0, window_size=5)
+        self.assertTrue(np.isnan(velocities[[0, 1, -2, -1]]).all())
+        # n=2: x[4]+x[3]-x[1]-x[0] = 10+6-1-0 = 15; n=3: 15+10-3-1 = 21; n=4: 21+15-6-3 = 27; n=5: 28+21-10-6 = 33
+        np.testing.assert_allclose(velocities[2:6], 500.0 / 6 * np.array([15.0, 21.0, 27.0, 33.0]))
+
+    def test_axial_velocities_other_odd_windows_hand_computed(self):
+        """ Guards D-16: windows 3 and 7 follow v = sr / (k (k+1)) * sum_j (x[n+j] - x[n-j]). """
+        arr = np.array([0.0, 1.0, 3.0, 6.0, 10.0, 15.0, 21.0, 28.0, 36.0])
+        v3 = EngbertDetector._axial_velocities_px(arr, sr=100.0, window_size=3)
+        self.assertTrue(np.isnan(v3[[0, -1]]).all())
+        np.testing.assert_allclose(v3[1:-1], 100.0 / 2 * (arr[2:] - arr[:-2]))  # k=1: sr/2 * (x[n+1]-x[n-1])
+        v7 = EngbertDetector._axial_velocities_px(arr, sr=100.0, window_size=7)
+        self.assertTrue(np.isnan(v7[[0, 1, 2, -3, -2, -1]]).all())
+        # n=3: (x4-x2) + (x5-x1) + (x6-x0) = 7 + 14 + 21 = 42, over k(k+1) = 12
+        self.assertAlmostEqual(100.0 / 12 * 42, v7[3])
+        # n=4: (x5-x3) + (x6-x2) + (x7-x1) = 9 + 18 + 27 = 54
+        self.assertAlmostEqual(100.0 / 12 * 54, v7[4])
+
+    def test_axial_velocities_match_the_published_formula_and_independent_reference(self):
+        """ Guards D-16: agrees with the paper's formula and a transcription of odedwer/EyelinkProcessor. """
+        rng = np.random.default_rng(seed=7)
+        arr = rng.normal(scale=100.0, size=60)
+        sr = 500.0
+        velocities = EngbertDetector._axial_velocities_px(arr, sr=sr, window_size=5)
+        for n in range(2, len(arr) - 2):
+            expected = sr / 6.0 * (arr[n + 2] + arr[n + 1] - arr[n - 1] - arr[n - 2])
+            self.assertAlmostEqual(expected, velocities[n])
+        # the reference special-cases indices 2 and -2 with a cruder formula, so only [3, n-3) is comparable
+        reference = np.zeros_like(arr)
+        reference[3:-2] = (sr / 6.0) * (arr[5:] + arr[4:-1] - arr[2:-3] - arr[1:-4])
+        np.testing.assert_allclose(velocities[3:-2], reference[3:-2], rtol=1e-12)
+
+    def test_rejects_even_or_too_small_derivation_window(self):
+        """ Guards D-16: only odd integer windows of at least 3 are valid. """
+        for bad in (0, 1, 2, 4, 6, -3, 5.0):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                EngbertDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, deriv_window_size=bad)
+        EngbertDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, deriv_window_size=7)
 
     def test_axial_velocities_nan_stays_local_to_its_own_windows(self):
-        """
-        D-18: a NaN must only poison the windows whose sum_before/sum_after actually includes it, not every
-        window from that point on (which a naive global-cumsum vectorization would do instead).
-        """
-        arr = np.array([1.0, 2.0, np.nan, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])  # window_size=2 -> half_ws=1
-        velocities = EngbertDetector._axial_velocities_px(arr, sr=500.0, window_size=2)
-        # idx=1's sum_after and idx=3's sum_before are single-element windows landing exactly on the NaN at
-        # position 2; idx=2 itself and every idx>=4 draw from windows that never touch position 2.
+        """ A NaN must only poison the windows that include it, not every window after it. """
+        arr = np.array([1.0, 2.0, np.nan, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+        velocities = EngbertDetector._axial_velocities_px(arr, sr=500.0, window_size=3)
         self.assertTrue(np.isnan(velocities[1]))
-        self.assertFalse(np.isnan(velocities[2]))
         self.assertTrue(np.isnan(velocities[3]))
-        self.assertFalse(np.isnan(velocities[4]))
-        self.assertFalse(np.isnan(velocities[8]))
+        self.assertFalse(np.isnan(velocities[2]))
+        self.assertFalse(np.isnan(velocities[4:9]).any())
 
     def test_median_standard_deviation_clamps_a_negative_radicand(self):
         """
