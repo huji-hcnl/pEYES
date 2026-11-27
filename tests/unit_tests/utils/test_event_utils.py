@@ -16,6 +16,17 @@ class TestEventUtils(unittest.TestCase):
         self.assertEqual(calculate_sampling_rate(t), 1)
         t = np.setdiff1d(np.arange(10), [2, 5, 8])
         self.assertEqual(calculate_sampling_rate(t), round(cnst.MILLISECONDS_PER_SECOND / 1.5, 1))
+        t = np.round(np.arange(5000) * 2.000404, 3)      # 500 Hz, +202 ppm drift, 1 us: mean gives 499.9
+        self.assertEqual(calculate_sampling_rate(t), 500)
+        t = np.floor(np.arange(1000) * 1000 / 300)       # 300 Hz, 1 ms timestamps: median gives 333.3
+        self.assertEqual(calculate_sampling_rate(t), 300)
+        t = np.round(np.arange(1000) * 1000 / 300, 3)    # 300 Hz, 1 us timestamps: raw median gives 300.03
+        self.assertEqual(calculate_sampling_rate(t), 300)
+        t = np.concatenate([np.arange(500) * 2.0, 3000 + np.arange(500) * 2.0])  # 2 s gap: mean gives 249.9
+        self.assertEqual(calculate_sampling_rate(t), 500)
+        t = np.delete(np.arange(1000) * 2.0, [100, 400, 401, 700])              # dropped samples: mean gives 498.0
+        self.assertEqual(calculate_sampling_rate(t), 500)
+        self.assertRaises(RuntimeError, calculate_sampling_rate, np.zeros(5))
 
     def test_calculate_num_samples(self):
         self.assertEqual(calculate_num_samples(0, 1000, 1000), 1000)
