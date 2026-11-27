@@ -1100,8 +1100,8 @@ class NHDetector(BaseDetector):
             raise UnsupportedSamplingRateError(
                 f"NHDetector cannot run at {self.sr} Hz: filter_duration_ms={self.filter_duration_ms} gives a "
                 f"{ws}-sample Savitzky-Golay window, which must exceed filter_polyorder={self.filter_polyorder}. "
-                f"Use data sampled above {min_rate:g} Hz (an estimated rate within 0.1% of a standard rate is snapped "
-                f"to it) or increase filter_duration_ms."
+                f"Use data sampled above {min_rate:g} Hz (as estimated from the timestamps, rounded to 0.1 Hz) or "
+                f"increase filter_duration_ms."
             )
 
     def _velocities_and_accelerations(self, x: np.ndarray, y: np.ndarray, vd, ps) -> (np.ndarray, np.ndarray):
