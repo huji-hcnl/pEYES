@@ -13,6 +13,7 @@ from scipy.signal import savgol_filter
 
 import peyes._utils.constants as cnst
 import peyes._DataModels.config as cnfg
+from peyes._utils.errors import UnsupportedSamplingRateError
 from peyes._utils.vector_utils import get_chunk_indices, is_one_dimensional, merge_chunks, reset_short_chunks
 from peyes._utils.pixel_utils import (
     calculate_velocities, line_dispersion, pixels_to_visual_angle, visual_angle_to_pixels
@@ -1088,6 +1089,20 @@ class NHDetector(BaseDetector):
     def min_fixation_samples(self) -> int:
         return self._calc_num_samples(self._min_fixation_duration, self.sr)
 
+    def _check_sampling_rate(self) -> None:
+        """
+        The Savitzky-Golay window (`filter_duration_ms` in samples) must exceed `filter_polyorder`; this is checked on
+        the window before it is rounded up to an odd length, since rounding up would make low rates look usable.
+        """
+        ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
+        if ws <= self.filter_polyorder:
+            min_rate = 1000 * (self.filter_polyorder + 0.5) / self.filter_duration_ms
+            raise UnsupportedSamplingRateError(
+                f"NHDetector cannot run at {self.sr} Hz: filter_duration_ms={self.filter_duration_ms} gives a "
+                f"{ws}-sample Savitzky-Golay window, which must exceed filter_polyorder={self.filter_polyorder}. "
+                f"Use data sampled above {min_rate} Hz or increase filter_duration_ms."
+            )
+
     def _velocities_and_accelerations(self, x: np.ndarray, y: np.ndarray, vd, ps) -> (np.ndarray, np.ndarray):
         """
         Calculates the 1st and 2nd derivatives of the gaze data, using the Savitzky-Golay filter. Then calculates the
@@ -1109,11 +1124,6 @@ class NHDetector(BaseDetector):
         """
         px_to_deg_constant = pixels_to_visual_angle(1, vd, ps, False)
         ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
-        if ws <= self.filter_polyorder:
-            raise RuntimeError(
-                f"Cannot compute {self.filter_polyorder}-order Savitzky-Golay filter with window of duration "
-                f"{ws} samples and sampling rate of {self.sr}Hz"
-            )
         if ws % 2 == 0:
             ws += 1  # scipy accepts even windows but they are not centered
         # calculate angular velocity (deg/s): v = sqrt((x')^2 + (y')^2) * pixel-to-angle-constant:
@@ -1179,7 +1189,8 @@ class NHDetector(BaseDetector):
         pt_prev = 0
         is_below_pt = v <= pt
         min_chunk_size = self.min_fixation_samples
-        num_edge_sample_to_drop = self._calc_num_samples(self._min_saccade_duration // 3, self.sr)
+        # at least 1: with 0 (sr <= 166.6 Hz at the defaults) saccade flanks stay in the estimate and PT runs away
+        num_edge_sample_to_drop = max(1, self._calc_num_samples(self._min_saccade_duration // 3, self.sr))
         while abs(pt - pt_prev) > 1 and max_iters > 0:
             pt_prev = pt
             max_iters -= 1

@@ -5,6 +5,7 @@ from unittest import mock
 
 import numpy as np
 
+from peyes import UnsupportedSamplingRateError
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
 from peyes._DataModels.Detector import (
     IVTDetector, IVVTDetector, IDTDetector, IDVTDetector, EngbertDetector, NHDetector, REMoDNaVDetector,
@@ -68,6 +69,27 @@ def _make_trial(
         x[idx + saccade_samples:] += jump_px
         idx += fixation_samples + saccade_samples
     return t, x, y
+
+
+def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0):
+    """
+    Seeded trial sampled at `sr` Hz: `num_saccades` minimum-jerk saccades (2-12 degrees, main-sequence durations)
+    separated by 150-400 ms fixations, with 0.02 deg RMS gaze noise.
+    """
+    rng = np.random.default_rng(seed)
+    dt = 1000.0 / sr
+    xs, current = [], 0.0
+    for _ in range(num_saccades):
+        xs += [current] * int(rng.integers(int(150 / dt), int(400 / dt)))
+        amplitude = rng.uniform(2, 12)
+        n_samples = max(2, int(round((20 + 2.2 * amplitude) / dt)))
+        tau = np.arange(1, n_samples + 1) / n_samples
+        xs += list(current + amplitude * (10 * tau ** 3 - 15 * tau ** 4 + 6 * tau ** 5))
+        current += amplitude
+    xs += [current] * int(300 / dt)
+    x = 500.0 + _deg_to_px(1.0) * np.array(xs)
+    x, y = _add_gaze_noise(x, np.full(len(x), 500.0), seed)
+    return np.arange(len(x)) * dt, x, y
 
 
 def _add_gaze_noise(x: np.ndarray, y: np.ndarray, seed: int = 0, rms_deg: float = 0.02):
@@ -468,6 +490,25 @@ class TestNHDetector(unittest.TestCase):
 
 
 class TestNHDetectorSeedAndWindow(unittest.TestCase):
+
+    def test_sampling_rate_guard_boundary(self):
+        """ Guards R2: 125.0 Hz (a 2-sample filter window, not above the polyorder) is refused, 126 Hz runs. """
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        t, x, y = _make_trial_at_rate(125.0)
+        with self.assertRaises(UnsupportedSamplingRateError) as ctx:
+            det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIsInstance(ctx.exception, ValueError)
+        t, x, y = _make_trial_at_rate(126.0)
+        labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(len(labels), len(t))
+
+    def test_low_rate_still_finds_every_saccade(self):
+        """ Guards R3: at 150 Hz (no natural edge drop) every one of the 20 saccades is found. """
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        t, x, y = _make_trial_at_rate(150.0)
+        labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        runs = _label_runs(labels)
+        self.assertEqual(20, sum(1 for label, _ in runs if label == EventLabelEnum.SACCADE))
 
     def test_peak_threshold_seed_follows_the_data(self):
         """ Guards D-2: the PT seed is the highest option below the data's maximum, not always 300 deg/s. """
