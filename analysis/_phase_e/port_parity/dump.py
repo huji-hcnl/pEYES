@@ -85,10 +85,7 @@ def _helpers(dataset: str) -> Any:
 def build_detectors(arm: str, dataset: str) -> Dict[str, Any]:
     if arm == "ported":
         return build_ported_detectors()
-    helpers = _helpers(dataset)
-    pool = {**helpers.DETECTORS, **helpers.PUB_DETECTORS}
-    keys = helpers.PUB_KEYS if arm == "published" else helpers.NEW_KEYS
-    return {k: pool[k] for k in keys}
+    raise RuntimeError(f"arm {arm!r}: the report helpers now hold the ported detectors only (published and dropin arms need 66c24dc)")
 
 
 def detector_params(detector: Any) -> Dict[str, Any]:

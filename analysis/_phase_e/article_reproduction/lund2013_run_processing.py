@@ -1,23 +1,24 @@
 """
-Populates the on-disk pipeline cache (labels/events/matches/metrics) for the merged article-reproduction
-comparison on real Lund2013 - both the OLD (byte-identical to `analysis/_article_results/lund2013/`) and NEW
-(all six still-deferred Phase E fixes merged) detector sets, in one pipeline pass. Mirrors
-`analysis/_article_results/lund2013/run_processing.py` exactly, including that it does NOT filter to the
-image-stimulus subset here - the real pipeline processes all 63 real trials (image/video/moving_dot) and leaves
-stimulus-type filtering to each downstream notebook/report script, so this does the same for a faithful
-apples-to-apples cache.
+Populates the on-disk pipeline cache (labels/events/matches/metrics) of the v1.0 arm on real Lund2013: the seven detectors
+of lund2013_helpers.DETECTORS (plain `peyes.create_detector`) into `PROCESSED_DATA_DIR`, in one pipeline pass. The
+published arm is not run: it is read from the frozen caches. Mirrors `analysis/_article_results/lund2013/run_processing.py`,
+including that it does NOT filter to the image-stimulus subset here - all 63 real trials are processed and stimulus-type
+filtering is left to each downstream report script.
 
-Requires the floor-pinned venv (NHDetector crashes on 5/63 real trials, 3 of which are in the image-stimulus
-subset, under this shared venv's current/latest scipy - confirmed directly) and PYTHONPATH pointed at this
-worktree - see this repo's CLAUDE.md on the editable-install trap.
+Refuses to start if `PROCESSED_DATA_DIR` already holds pipeline pickles (`full_pipeline` would reuse them).
+Requires the floor-pinned venv (NHDetector crashes on 5/63 real trials, 3 of them in the image-stimulus subset, under this
+shared venv's current/latest scipy) and PYTHONPATH pointed at this worktree - see this repo's CLAUDE.md on the
+editable-install trap.
 """
 import time
 
 from analysis._phase_e.article_reproduction.lund2013_helpers import DATASET_NAME, PROCESSED_DATA_DIR, DETECTORS
+from analysis._phase_e.article_reproduction.report_common import refuse_populated_dir
 from analysis.process.full_pipeline import full_pipeline
 
 ###################
 
+refuse_populated_dir(PROCESSED_DATA_DIR)
 start = time.time()
 print(f"Processing '{DATASET_NAME}' with {len(DETECTORS)} detectors: {list(DETECTORS.keys())}")
 
