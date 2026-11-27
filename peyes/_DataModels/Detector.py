@@ -37,7 +37,7 @@ class BaseDetector(ABC):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     """
     _ARTICLES: List[str]
@@ -300,11 +300,11 @@ class IVTDetector(BaseDetector, IGlobalThresholdDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     """
 
     _ARTICLES = [
@@ -385,11 +385,11 @@ class IVVTDetector(IVTDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     :param smooth_pursuit_velocity_threshold: the threshold for angular velocity, in degrees per second, that separates
         smooth pursuit from fixations. Default is 26 degrees per-second, as used in Komogortsev & Karpov (2013).
     """
@@ -468,10 +468,10 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param dispersion_threshold: the threshold for dispersion, in degrees. Default is 0.5 DVA, as used in the original
-        paper by Salvucci and Goldberg (2000). In the  Andersson et al. (2016), the suggested threshold is 2.7 DVA.
+        paper by Salvucci and Goldberg (2000). In the  Andersson et al. (2017), the suggested threshold is 2.7 DVA.
     :param window_duration: the duration of the window in milliseconds. Default is the minimal fixation duration from
         the configuration file. The original Salvucci and Goldberg (2000) paper suggests a window duration of 100 ms.
     """
@@ -615,14 +615,14 @@ class IDVTDetector(IDTDetector, IVTDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     :param dispersion_threshold: the threshold for dispersion, in degrees. Default is 0.5 DVA (inherited from
         IDTDetector); the original I-DVT paper by Komogortsev & Karpov (2013) suggests 2.0 DVA, and
-        Andersson et al. (2016) suggest 2.7 DVA.
+        Andersson et al. (2017) suggest 2.7 DVA.
     :param window_duration: the duration of the window in milliseconds. Default is the minimal fixation duration from
         the configuration file. The original Komogortsev & Karpov (2013) paper suggest a threshold of 110-150 ms.
     """
@@ -715,7 +715,7 @@ class EngbertDetector(BaseDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param lambda_param: the multiplication coefficient used for calculating saccade threshold. Default is 5, as
         suggested in the original paper by Engbert & Mergethaler (2006) (note Engbert & Klielgl 2003 use lambda=6).
@@ -876,7 +876,7 @@ class NHDetector(BaseDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param filter_duration_ms: Savitzky-Golay filter's duration (ms)
     :param filter_polyorder: Savitzky-Golay filter's polynomial order
@@ -954,7 +954,7 @@ class NHDetector(BaseDetector):
             given that the PSO's max velocity is still lower than the preceding saccade's max velocity
         :param missing_value: the value that indicates missing data in the gaze data, default is np.NaN
         :param min_event_duration: minimum duration of a gaze event (ms) default is 5 ms
-        :param pad_blinks_ms: padding duration for blinks (ms), default is 0 ms
+        :param pad_blinks_ms: padding duration for blinks (ms), default is 0 ms Called pad_blinks_time in create_detector.
         """
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name)
         # D-13: each resolved here (not bound as a default value) so set_event_configurations reaches it - a
@@ -1426,7 +1426,7 @@ class REMoDNaVDetector(BaseDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param median_filter_duration_ms: the duration of the median filter (ms), default is 50 ms
     :param savgol_filter_polyorder: the polynomial order for the Savitzky-Golay filter, default is 2
