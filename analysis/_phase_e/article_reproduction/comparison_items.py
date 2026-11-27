@@ -15,7 +15,9 @@ prints none of the numbers behind it, so for the figures the published value is 
 not to match that code, the REMoDNaV panel of Fig. 6, is read off the figure instead (comparison_published_crops.read_fig6_medians).
 Where a difference from the published value is not v1.0's doing, the item's "Why" says so; published_provenance.py and provenance_rerun.py trace it.
 
-Marks, by the largest percent change an item shows between the published value and v1.0 (no effect sizes), measured on what the item shows:
+Marks, by the largest percent change an item shows between the published value and v1.0 (no effect sizes), measured on what the item shows
+(a cell whose published value is near zero, |value| below NEAR_ZERO[measure], is skipped, since a relative change from almost nothing says nothing,
+and the item's text names it):
     relative change     counts (Table 2), event counts, medians of durations and amplitudes (Fig. 1), agreement (Fig. 2), d' (Fig. 4 to 6)
     percentage points   hit rates (Table 4), coverage (Table 3)
     share of 5 samples  timing offsets and their spread (Table 4, Fig. 3); 5 samples is the tolerance of the article's boundary figures
@@ -44,6 +46,8 @@ TIMING_WINDOW = 5                              # samples; the tolerance of the a
 EM_COLUMNS = [("FIXATION", "FIX"), ("SACCADE", "SAC"), ("PSO", "PSO"), ("SMOOTH_PURSUIT", "SP"), ("BLINK", "BLI")]
 EM_NOUN = {"FIX": "fixation", "SAC": "saccade", "PSO": "PSO", "SP": "smooth-pursuit", "BLI": "blink"}
 GROUPS = [("fixation", "onset"), ("fixation", "offset"), ("saccade", "onset"), ("saccade", "offset")]
+DPRIME = "d'"
+NEAR_ZERO = {DPRIME: 0.1}                        # per measure: a published value smaller than this in absolute value is skipped when computing percent changes
 TINT_FULL = {"hit": 8.0, "RTO": 0.8, "RTD": 0.6}      # change that fills a Table 4 tint: points for hit rate, samples for RTO and RTD
 
 
@@ -85,9 +89,37 @@ def sg(x: float, digits: int = 2) -> str:
     return fnum(x, digits, True)
 
 
-def rel_change(a: float, b: float) -> float:
-    """ Percent change from `a` to `b`; nan when `a` is zero or either is not finite. """
+def near_zero(a: float, measure: Optional[str]) -> bool:
+    """ Whether the published value `a` is too close to zero for a percent change of `measure` to mean anything (see NEAR_ZERO). """
+    return measure in NEAR_ZERO and abs(a) < NEAR_ZERO[measure]
+
+
+def rel_change(a: float, b: float, measure: Optional[str] = None) -> float:
+    """ Percent change from `a` to `b`; nan when `a` is zero (or near zero for the `measure`, see NEAR_ZERO) or either is not finite. """
+    if near_zero(a, measure):
+        return float("nan")
     return 100 * (b - a) / abs(a) if np.isfinite(a) and np.isfinite(b) and abs(a) > 1e-9 else float("nan")
+
+
+def values_text(a: float, b: float, digits: int = 2) -> str:
+    """ "a to b" with `digits` decimals, or more where rounding would misrepresent the change (0.227 to 0.274 is 21%, 0.23 to 0.27 reads as 17%). """
+    exact = rel_change(a, b)
+    for d in range(digits, digits + 3):
+        shown = rel_change(round(a, d), round(b, d))
+        if not np.isfinite(exact) or (np.isfinite(shown) and abs(shown - exact) < 1.0):
+            break
+    return f"{a:.{d}f} to {b:.{d}f}"
+
+
+def skipped_text(rows: Sequence[dict], measure: str) -> str:
+    """ The sentence naming the cells left out of an item's percent changes because their published `measure` is near zero; empty if none. """
+    skipped = [r for r in rows if r.get("skipped")]
+    if not skipped:
+        return ""
+    cells = "; ".join(f"{owner(r['det'])}, {r['where']}: {r['values']}" for r in skipped)
+    shown = measure.replace("'", "&prime;")
+    return (f" Cell{'s' if len(skipped) > 1 else ''} with a published {shown} below {NEAR_ZERO[measure]:g} in absolute value "
+            f"{'are' if len(skipped) > 1 else 'is'} left out of the percent changes ({cells}).")
 
 
 def pct_text(pct: float) -> str:
@@ -177,10 +209,11 @@ def alignment_rows(cells: Sequence[dict], hit_rate: bool, against_published: boo
         b = c["arms"]["new"]
         if a is None:
             continue
-        rows += [{"pct": 100 * abs(b[k] - a[k]) / TIMING_WINDOW, "det": c["detector"], "what": what}
+        cell = (c["gt"], c["detector"], c["event"], c["channel"])
+        rows += [{"pct": 100 * abs(b[k] - a[k]) / TIMING_WINDOW, "det": c["detector"], "what": what, "metric": k, "cell": cell}
                  for k, what in (("RTO", "timing offset"), ("RTD", "timing spread"))]
         if hit_rate:
-            rows.append({"pct": 100 * abs(b["hit_rate"] - a["hit_rate"]), "det": c["detector"], "what": "hit rate"})
+            rows.append({"pct": 100 * abs(b["hit_rate"] - a["hit_rate"]), "det": c["detector"], "what": "hit rate", "metric": "hit_rate", "cell": cell})
     return rows
 
 
@@ -246,8 +279,8 @@ def table1(numbers: dict) -> Item:
     # the one thin published mark, I-DT's blinks: the article's code relabeled the blink samples every detector starts from
     thin = [t for t in thin_marks(numbers) if t[:2] == ("I-DT", "BLI")]
     if thin and not diffs:
-        why = (f"The article's I-DT relabeled the blink samples every detector starts from as fixation or saccade, so its blink mark rested on "
-               f"{thin[0][2]} event; v1.0 keeps them as blinks ({thin[0][3]} events), so the mark is now true.")
+        why = (f"The article's I-DT relabeled the blink samples every detector starts from as fixation or saccade, so its blink mark was true but rested on "
+               f"{thin[0][2]} event; v1.0 keeps them as blinks, so the same mark is now backed by {thin[0][3]} events.")
     elif thin:
         why = (f"The article's I-DT relabeled the blink samples every detector starts from as fixation or saccade, so its blink mark rested on "
                f"{thin[0][2]} event (v1.0: {thin[0][3]}).")
@@ -396,6 +429,31 @@ def table4_origin_text() -> str:
             f"and {len(origin['neither'])} match neither run (typos).")
 
 
+def table4_sign_typos() -> Dict[tuple, tuple]:
+    """ Published Table 4 RTO values that are the sign-flipped value of what both of the authors' committed runs give: {(gt, detector, event,
+    channel): (printed, value of the runs)}. """
+    origin = prov.table4_origin()
+    return {(gt, det, event, channel): (p, late) for gt, det, event, channel, metric, p, early, late in (origin["neither"] if origin else [])
+            if metric == "RTO" and p != 0 and p == -early == -late}
+
+
+def sign_typo_text(rows: Sequence[dict], comparable: Sequence[dict]) -> str:
+    """ When the largest change that sets Table 4's mark is a sign typo of the published table, say so and give the largest change without it. """
+    typos = table4_sign_typos()
+    top = top_row(rows)
+    if top["metric"] != "RTO" or top["cell"] not in typos:
+        return ""
+    gt, det, event, channel = top["cell"]
+    printed, runs = typos[top["cell"]]
+    v1 = next(c for c in comparable if (c["gt"], c["detector"], c["event"], c["channel"]) == top["cell"])["arms"]["new"]["RTO"]
+    rest = [r for r in rows if not (r["metric"] == "RTO" and r["cell"] in typos)]
+    second = top_row(rest)
+    s_gt, _, s_event, s_channel = second["cell"]
+    return (f" The {owner(det)} RTO difference is a sign typo of the published table (GT {gt}, {event} {channel}: printed {fnum(printed, 1)}, both of the "
+            f"authors' runs give {fnum(runs, 1, True)}, v1.0 {fnum(v1, 2)}). The mark counts the value as printed; without it the largest change would be "
+            f"{second['pct']:.1f}% ({owner(second['det'])}'s {second['what']}, GT {s_gt}, {s_event} {s_channel}s).")
+
+
 def table4(bundle: dict) -> Item:
     cells = [c for c in bundle["alignment_cells"] if c["item"] == "Table 4"]
     by = {(c["gt"], c["event"], c["channel"], c["detector"]): c for c in cells}
@@ -433,7 +491,8 @@ def table4(bundle: dict) -> Item:
 
     comparable = [c for c in cells if c["published"] is not None and c["arms"].get("new")]
     n_changed = sum(1 for c in comparable for j in range(3) if _shown(c["arms"]["new"])[j] != c["published"][j])
-    _, peak = move_summary(alignment_rows(comparable, hit_rate=True, against_published=True))
+    against_printed = alignment_rows(comparable, hit_rate=True, against_published=True)
+    _, peak = move_summary(against_printed)
     # what v1.0 itself moves (against the released code), which is what the "Why" names
     moves, _ = move_summary(alignment_rows([c for c in comparable if c["detector"] in DET and c["arms"].get("pub")], hit_rate=True))
 
@@ -452,7 +511,7 @@ def table4(bundle: dict) -> Item:
     rto_text = f"RTO, up to {fnum(abs(rto_move(top_rto)), 1)} samples {direction(rto_move(top_rto))}"
     largest = (f"{owner(top_hit['detector'])}'s {hit_text}, and its {rto_text}" if top_hit["detector"] == top_rto["detector"]
                else f"{owner(top_hit['detector'])}'s {hit_text}, and {owner(top_rto['detector'])}'s {rto_text}")
-    changed = f"{n_changed} of the {3 * len(comparable)} values differ from the published table. The largest differences are {largest}."
+    changed = f"{n_changed} of the {3 * len(comparable)} values differ from the published table. The largest differences are {largest}.{sign_typo_text(against_printed, comparable)}"
     # where the published table itself parts from the authors' released code (the audit has the cells)
     differing = [c for c in comparable if c["arms"].get("pub") and any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
@@ -512,12 +571,21 @@ def fig2(bundle: dict, numbers: dict) -> Item:
     for key, label in metrics:
         for d in DET:
             a, b = pub[key][d]["mean"], new[key][d]["mean"]
-            rows.append({"pct": rel_change(a, b), "det": d, "what": f"mean {label}", "label": label, "values": f"{a:.2f} to {b:.2f}"})
-        if sorted(DET, key=lambda d: -pub[key][d]["mean"]) != sorted(DET, key=lambda d: -new[key][d]["mean"]):
-            order_changes.append(label)
+            rows.append({"pct": rel_change(a, b), "det": d, "what": f"mean {label}", "label": label, "values": values_text(a, b)})
+        before, after = (sorted(DET, key=lambda d: -arm[key][d]["mean"]) for arm in (pub, new))
+        if before != after:
+            order_changes.append((label, frozenset(d for i, d in enumerate(before) if after[i] != d), before))
     moves, peak = move_summary(rows)
     top = top_row(rows)
-    order = "is unchanged." if not order_changes else f"changes for {', '.join(order_changes)}."
+    order = "is unchanged." if not order_changes else f"changes for {names_of([label for label, _, _ in order_changes])}"
+    swapped = {moved for _, moved, _ in order_changes}
+    if order_changes and len(swapped) == 1 and len(next(iter(swapped))) == 2:
+        pair_ = next(iter(swapped))
+        positions = sorted(order_changes[0][2].index(d) for d in pair_)
+        where = ("the bottom two" if positions == [len(DET) - 2, len(DET) - 1] else "the top two" if positions == [0, 1] else "two")
+        order += f", but only {where} ({names(sorted(pair_, key=DET.index))}) swap places."
+    elif order_changes:
+        order += "."
     changed = (f"Mean agreement changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['label']}: {top['values']}), "
                f"and the order of the detectors {order}")
     return Item(
@@ -536,7 +604,8 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
     for channel in ("onset", "offset"):
         for d in DET:
             a, b = pub[channel]["at5"][d]["mean"], new[channel]["at5"][d]["mean"]
-            rows.append({"pct": rel_change(a, b), "det": d, "what": f"d&prime; at {channel}s", "where": f"{channel}s", "values": f"{a:.2f} to {b:.2f}"})
+            rows.append({"pct": rel_change(a, b, DPRIME), "det": d, "what": f"d&prime; at {channel}s", "where": f"{channel}s", "values": (f"{a:.3f} to {b:.3f}" if near_zero(a, DPRIME) else values_text(a, b)),
+                         "skipped": near_zero(a, DPRIME)})
     moves, peak = move_summary(rows)
     top = top_row(rows)
     tests = tests_for(bundle, item_key)
@@ -553,7 +622,7 @@ def boundary_item(bundle: dict, numbers: dict, event: str) -> Item:
     ranking = ("The top-ranked detector is unchanged." if not moved_leaders else
                "The top-ranked detector changes at " + " and ".join(f"{ch}s ({a} to {b})" for ch, a, b in moved_leaders) + verdict_text + ".")
     changed = (f"d&prime; at the 5-sample window changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['where']}: {top['values']}). "
-               f"{ranking}")
+               f"{ranking}{skipped_text(rows, DPRIME)}")
     return Item(
         f"fig{figure}", "Figure", figure, f"{event.title()} boundary sensitivity index across temporal thresholds, relative to RA", page,
         verdict(peak[0], tests=tests), changed, changed, why_updates(moves), peak=peak)
@@ -575,10 +644,10 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
             for d in DET + ["all"]:
                 b = pooled[gt][f"median_{boundary}"] if d == "all" else new[gt][boundary][d]["median"]
                 a = published[gt][boundary][d]
-                rows.append({"pct": rel_change(a, b), "det": d, "what": f"median d&prime; (GT {gt}, {boundary}s)", "where": f"GT {gt}, {boundary}s",
-                             "values": f"{a:.2f} to {b:.2f}"})
+                rows.append({"pct": rel_change(a, b, DPRIME), "det": d, "what": f"median d&prime; (GT {gt}, {boundary}s)", "where": f"GT {gt}, {boundary}s",
+                             "values": (f"{a:.3f} to {b:.3f}" if near_zero(a, DPRIME) else values_text(a, b)), "skipped": near_zero(a, DPRIME)})
                 if d in DET:
-                    fix_rows.append({"pct": rel_change(pub[gt][boundary][d]["median"], b), "det": d, "what": ""})
+                    fix_rows.append({"pct": rel_change(pub[gt][boundary][d]["median"], b, DPRIME), "det": d, "what": ""})
     moves, _ = move_summary(fix_rows)
     _, peak = move_summary(rows)
     top = {k: top_row([r for r in rows if keep(r["det"])]) for k, keep in (
@@ -591,7 +660,8 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
     changed = (f"Median d&prime; is {higher(top['remodnav'])} than published for REMoDNaV (by up to {pct_text(abs(top['remodnav']['pct']))}, "
                f"{top['remodnav']['where']}: {top['remodnav']['values']}) and for the pooled All Detectors dots (up to {pct_text(abs(top['all']['pct']))}), "
                f"and changes by up to {pct_text(abs(top['rest']['pct']))} for the other detectors ({name(top['rest']['det'])}, {top['rest']['where']}: "
-               f"{top['rest']['values']}). The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance."))
+               f"{top['rest']['values']}). The onset advantage over offsets " + ("stays significant (p &lt; 0.001)." if all_sig else "changes significance.")
+               + skipped_text(rows, DPRIME))
     dots = {d: [published["RA"][b][d] for b in ("onset", "offset")] for d in ("remodnav", "all")}
     then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
     stale = bool(then and now) and all(abs(dots["all"][j] - then["RA"][j]) < 0.05 and abs(dots["all"][j] - now["RA"][j]) > 0.2 for j in (0, 1))
@@ -599,7 +669,8 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
     fig6_tail = "" if gap is None else f", to within {math.ceil(gap * 100) / 100:.2f} on the pooled medians"
     why = why_updates(moves) + (f" The published REMoDNaV and All Detectors dots come from an earlier code state: REMoDNaV's minimum saccade duration was "
                                 f"still wrong (fixed in June 2025), and re-running that state with the 500 Hz recordings read as 500.0 Hz, as before May 2025, "
-                                f"matches them{fig6_tail}. They differ from the article's own Fig. 5 and Appendix L3." if stale else " Part of the difference is in the published figure itself.")
+                                f"matches them{fig6_tail}. They differ from the article's own Fig. 5 and Appendix L3.{prov.fig6_nh_dots_text(published)}" if stale
+                                else " Part of the difference is in the published figure itself.")
     off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
                    for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
