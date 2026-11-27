@@ -641,6 +641,63 @@ class TestREMoDNaVDetector(unittest.TestCase):
         self.assertGreater(np.mean([l == EventLabelEnum.FIXATION for l in labels]), 0.8)
 
 
+class TestREMoDNaVSamplingRates(unittest.TestCase):
+
+    @staticmethod
+    def _remodnav(**kwargs) -> REMoDNaVDetector:
+        return REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, **kwargs)
+
+    def test_sampling_rate_guard_boundary(self):
+        """ Guards R5: a rate where remodnav's min saccade is 0 samples (below 100 Hz) is refused, 100 Hz runs. """
+        t, x, y = _make_trial_at_rate(99.5, num_saccades=3)
+        with self.assertRaises(UnsupportedSamplingRateError) as ctx:
+            self._remodnav(show_warnings=False).detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIsInstance(ctx.exception, ValueError)
+        t, x, y = _make_trial_at_rate(100.0, num_saccades=3)
+        labels, _ = self._remodnav(show_warnings=False).detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(len(labels), len(t))
+
+    def test_savgol_length_is_odd_at_every_rate(self):
+        """ Guards R4: int(length * sr) is odd, above the polyorder, and unchanged where remodnav already accepts it. """
+        det = self._remodnav(show_warnings=False)
+        for sr in np.round(np.arange(500, 20001) / 10, 1):
+            length = self._length_at(det, float(sr))
+            count = int(length * sr)
+            self.assertEqual(1, count % 2, sr)
+            self.assertGreater(count, det.savgol_filter_polyorder, sr)
+            original = int(det.savgol_filter_duration_ms / 1000 * sr)
+            if original % 2 == 1 and original > det.savgol_filter_polyorder:
+                self.assertEqual(original, count, sr)
+
+    @staticmethod
+    def _length_at(det: REMoDNaVDetector, sr: float) -> float:
+        det._sr = sr
+        return det._savgol_length_s()
+
+    def test_runs_at_rates_remodnav_rejects(self):
+        """ Guards R4: 250 and 2000 Hz (even remodnav window without the fix) now run. """
+        for sr in (250.0, 2000.0):
+            t, x, y = _make_trial_at_rate(sr, num_saccades=2)
+            labels, _ = self._remodnav(show_warnings=False).detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+            self.assertEqual(len(labels), len(t))
+
+    def test_warns_above_the_validated_rate_unless_silenced(self):
+        """ Guards R6: a rate above ~650 Hz warns (spurious smooth pursuit upstream); show_warnings=False silences it. """
+        det = self._remodnav(show_warnings=True)
+        det._sr = 1000.0
+        with self.assertWarns(RuntimeWarning):
+            det._check_sampling_rate()
+        det._sr = 500.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            det._check_sampling_rate()
+        silent = self._remodnav(show_warnings=False)
+        silent._sr = 1000.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            silent._check_sampling_rate()
+
+
 class TestREMoDNaVEventsToLabels(unittest.TestCase):
 
     def test_blink_sample_is_not_overwritten_by_an_event(self):

@@ -1587,6 +1587,47 @@ class REMoDNaVDetector(BaseDetector):
             cls.__SHOW_WARNINGS_STR: True,
         }
 
+    _SAMPLE_COUNT_DURATIONS = (
+        "min_saccade_duration_ms", "min_inter_saccade_duration_ms", "max_pso_duration_ms",
+        "min_fixation_duration_ms", "min_smooth_pursuit_duration_ms",
+    )
+    _MAX_VALIDATED_LOWPASS_RATIO = 0.012  # 2 * lowpass cutoff / sr below this is outside the validated range
+
+    def _check_sampling_rate(self) -> None:
+        """
+        remodnav converts each duration to samples with `int(seconds * sr)` and only logs a warning when a count is
+        0; such rates are refused. Above ~650 Hz (at the default 4 Hz low-pass) a warning is issued instead: remodnav's
+        low-pass filter becomes ill-conditioned and reports spurious smooth pursuit (an upstream issue).
+        """
+        zero = [
+            name for name in self._SAMPLE_COUNT_DURATIONS
+            if int(getattr(self, name) / cnst.MILLISECONDS_PER_SECOND * self.sr) < 1
+        ]
+        if zero:
+            raise UnsupportedSamplingRateError(
+                f"REMoDNaVDetector cannot run at {self.sr} Hz: {', '.join(zero)} would be 0 samples (remodnav uses "
+                f"int(duration_s * sr)). Increase them or use data sampled at a higher rate."
+            )
+        if self.show_warnings and 2 * self.smooth_pursuits_lowpass_cutoff_freq / self.sr < self._MAX_VALIDATED_LOWPASS_RATIO:
+            max_rate = 2 * self.smooth_pursuits_lowpass_cutoff_freq / self._MAX_VALIDATED_LOWPASS_RATIO
+            warnings.warn(
+                f"REMoDNaVDetector at {self.sr} Hz is above the validated range (about {max_rate:.0f} Hz at a "
+                f"{self.smooth_pursuits_lowpass_cutoff_freq} Hz low-pass): remodnav's smooth-pursuit filter becomes "
+                f"numerically unstable and can report spurious smooth pursuit. This is an upstream (remodnav) issue.",
+                RuntimeWarning, stacklevel=3,
+            )
+
+    def _savgol_length_s(self) -> float:
+        """
+        The Savitzky-Golay length (seconds) to hand remodnav, which needs `int(length * sr)` to be odd and above the
+        polyorder: an even count is rounded up. The half-sample offset makes `int(length * sr)` exactly that count.
+        """
+        n = int(self.savgol_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND * self.sr)
+        if n % 2 == 0:
+            n += 1
+        n = max(n, self.savgol_filter_polyorder + 1 + self.savgol_filter_polyorder % 2)
+        return (n + 0.5) / self.sr
+
     def _detect_impl(
             self,
             t: np.ndarray,
@@ -1634,7 +1675,7 @@ class REMoDNaVDetector(BaseDetector):
             xy,
             max_vel=self.max_velocity,
             savgol_polyord=self.savgol_filter_polyorder,
-            savgol_length=self.savgol_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
+            savgol_length=self._savgol_length_s(),
             median_filter_length=self.median_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
             min_blink_duration=self.min_blink_duration_ms / cnst.MILLISECONDS_PER_SECOND,
             dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
