@@ -591,14 +591,14 @@ class IDVTDetector(IDTDetector, IVTDetector):
     2. Identify saccades using the velocity-threshold algorithm:
         2.A. Calculate the angular velocity of the gaze data
         2.B. Identify saccade candidates as samples with angular velocity greater than the saccade threshold
-    3. The remaining samples have lower velocity than the saccade threshold, and higher dispersion than the fixation
-        threshold. These are classified as smooth pursuits.
+    3. Samples with a finite velocity not above the saccade threshold and dispersion above the fixation threshold are
+        classified as smooth pursuits.
 
-    Note: this deliberately deviates from the literal definition in Komogortsev & Karpov (2013), where smooth pursuit
-    is "neither fixation nor saccade". Samples without a finite velocity (e.g., the first sample, or samples next to
-    missing data) can be neither confirmed as slow nor as fast, so under the literal definition they would be labelled
-    as smooth pursuit. Missing data must not become a real event label, so smooth pursuit is an explicit condition:
-    a non-fixation sample whose velocity is positively known to be below the saccade threshold.
+    Note: this deliberately deviates from a definition of smooth pursuit as neither fixation nor saccade. Samples
+    without a finite velocity (e.g., the first sample, or samples next to missing data) can be neither confirmed as slow
+    nor as fast, so under that definition they would be labelled as smooth pursuit. Missing data must not become a real
+    event label, so smooth pursuit is an explicit condition: a non-fixation sample whose velocity is known to be at or
+    below the saccade threshold.
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
@@ -738,7 +738,7 @@ class EngbertDetector(BaseDetector):
         if self._lambda_param <= 0:
             raise ValueError("Lambda parameter must be positive")
         self._validate_window_size(deriv_window_size)
-        self._deriv_window_size = deriv_window_size
+        self._deriv_window_size = int(deriv_window_size)
 
     @classmethod
     def get_default_params(cls) -> Dict[str, float]:
@@ -797,7 +797,7 @@ class EngbertDetector(BaseDetector):
         """
         assert sr > 0 and np.isfinite(sr), "Sampling rate must be a positive finite number"
         EngbertDetector._validate_window_size(window_size)
-        k = (window_size - 1) // 2
+        k = (int(window_size) - 1) // 2  # python int: numpy unsigned ints would overflow k * (k + 1)
         velocities = np.full_like(arr, np.nan, dtype=float)
         if len(arr) <= 2 * k:
             return velocities
@@ -1089,7 +1089,7 @@ class NHDetector(BaseDetector):
             - https://stackoverflow.com/q/56168730/8543025
             - https://github.com/scipy/scipy/issues/9910
 
-        The Savitzky-Golay window is the odd number of samples that covers at least `filter_duration_ms`.
+        The Savitzky-Golay window is the sample count nearest to `filter_duration_ms`, rounded up to an odd number.
 
         :param x: 1D array of x coordinates
         :param y: 1D array of y coordinates
@@ -1103,7 +1103,7 @@ class NHDetector(BaseDetector):
                 f"{ws} samples and sampling rate of {self.sr}Hz"
             )
         if ws % 2 == 0:
-            ws += 1  # scipy accepts even windows but they are not centered; round up so the duration is a floor
+            ws += 1  # scipy accepts even windows but they are not centered
         # calculate angular velocity (deg/s): v = sqrt((x')^2 + (y')^2) * pixel-to-angle-constant:
         dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
         dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
@@ -1631,7 +1631,7 @@ class REMoDNaVDetector(BaseDetector):
         is_blinks = labels == EventLabelEnum.BLINK
         for event in detected_events:
             start_sample = round(event["start_time"] * sr)
-            end_sample = min(round(event["end_time"] * sr), len(labels))
+            end_sample = round(event["end_time"] * sr)
             span = np.arange(start_sample, end_sample)
             labels[span[~is_blinks[span]]] = label_mapping[event["label"]]
         return labels

@@ -366,6 +366,16 @@ class TestEngbertDetector(unittest.TestCase):
         reference[3:-2] = (sr / 6.0) * (arr[5:] + arr[4:-1] - arr[2:-3] - arr[1:-4])
         np.testing.assert_allclose(velocities[3:-2], reference[3:-2], rtol=1e-12)
 
+    def test_numpy_unsigned_window_does_not_overflow(self):
+        """ Guards D-16: a numpy uint8 window gives the same velocities as a python int (k * (k + 1) = 272 > 255). """
+        arr = np.random.default_rng(1).normal(size=80)
+        np.testing.assert_array_equal(
+            EngbertDetector._axial_velocities_px(arr, 500.0, np.uint8(33)),
+            EngbertDetector._axial_velocities_px(arr, 500.0, 33),
+        )
+        det = EngbertDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, deriv_window_size=np.uint8(33))
+        self.assertIs(int, type(det.deriv_window_size))
+
     def test_rejects_even_or_too_small_derivation_window(self):
         """ Guards D-16: only odd integer windows of at least 3 are valid. """
         for bad in (0, 1, 2, 4, 6, -3, 5.0):
