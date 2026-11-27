@@ -5,7 +5,9 @@ from unittest import mock
 
 import numpy as np
 
-from peyes import UnsupportedSamplingRateError
+import remodnav
+
+from peyes import TrialEdgeNaNError, UnsupportedSamplingRateError
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
 from peyes._DataModels.Detector import (
     IVTDetector, IVVTDetector, IDTDetector, IDVTDetector, EngbertDetector, NHDetector, REMoDNaVDetector,
@@ -696,6 +698,52 @@ class TestREMoDNaVSamplingRates(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             silent._check_sampling_rate()
+
+
+class TestTrialEdgeNaN(unittest.TestCase):
+    """ #35: newer scipy refuses to fit a Savitzky-Golay edge over NaN; the filter is mocked to behave the same under any scipy. """
+
+    _SCIPY_ERROR = "array must not contain infs or NaNs"
+
+    @staticmethod
+    def _nh_inputs(nan_slice: slice):
+        x, y = np.linspace(0, 100, 200), np.full(200, 50.0)
+        x[nan_slice] = np.nan
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        det._sr = 500.0
+        return det, x, y
+
+    def test_nh_nan_in_first_window_is_named(self):
+        """ Guards R7: scipy's non-finite error with a NaN in the first window becomes TrialEdgeNaNError. """
+        det, x, y = self._nh_inputs(slice(0, 5))
+        original = ValueError(self._SCIPY_ERROR)
+        with mock.patch("peyes._DataModels.Detector.savgol_filter", side_effect=original):
+            with self.assertRaises(TrialEdgeNaNError) as ctx:
+                det._velocities_and_accelerations(x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIs(ctx.exception.__cause__, original)
+        self.assertIn("issues/35", str(ctx.exception))
+
+    def test_nh_nan_mid_trial_keeps_the_original_error(self):
+        """ Guards R7: with the NaN away from both edges the original ValueError propagates unchanged. """
+        det, x, y = self._nh_inputs(slice(90, 100))
+        original = ValueError(self._SCIPY_ERROR)
+        with mock.patch("peyes._DataModels.Detector.savgol_filter", side_effect=original):
+            with self.assertRaises(ValueError) as ctx:
+                det._velocities_and_accelerations(x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIs(ctx.exception, original)
+
+    def test_remodnav_nan_in_last_window_is_named(self):
+        """ Guards R7: the same translation for remodnav's preprocessing, for a NaN in the last window. """
+        t, x, y = _make_trial_at_rate(500.0, num_saccades=1)
+        x[-3:] = np.nan
+        det = REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, show_warnings=False)
+        det._sr = 500.0
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        original = ValueError(self._SCIPY_ERROR)
+        with mock.patch.object(remodnav.EyegazeClassifier, "preproc", side_effect=original):
+            with self.assertRaises(TrialEdgeNaNError) as ctx:
+                det._detect_impl_inner(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIs(ctx.exception.__cause__, original)
 
 
 class TestREMoDNaVEventsToLabels(unittest.TestCase):

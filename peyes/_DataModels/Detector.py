@@ -13,7 +13,7 @@ from scipy.signal import savgol_filter
 
 import peyes._utils.constants as cnst
 import peyes._DataModels.config as cnfg
-from peyes._utils.errors import UnsupportedSamplingRateError
+from peyes._utils.errors import UnsupportedSamplingRateError, raise_if_edge_nan
 from peyes._utils.vector_utils import get_chunk_indices, is_one_dimensional, merge_chunks, reset_short_chunks
 from peyes._utils.pixel_utils import (
     calculate_velocities, line_dispersion, pixels_to_visual_angle, visual_angle_to_pixels
@@ -1126,13 +1126,17 @@ class NHDetector(BaseDetector):
         ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
         if ws % 2 == 0:
             ws += 1  # scipy accepts even windows but they are not centered
+        try:
+            dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
+            dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
+            ddx = savgol_filter(x, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
+            ddy = savgol_filter(y, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
+        except ValueError as err:
+            raise_if_edge_nan(err, "NHDetector", x, y, ws)  # names the trial-edge NaN crash of newer scipy (#35)
+            raise
         # calculate angular velocity (deg/s): v = sqrt((x')^2 + (y')^2) * pixel-to-angle-constant:
-        dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
-        dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
         v = np.sqrt(dx ** 2 + dy ** 2) * px_to_deg_constant
         # calculate angular acceleration (deg/s^2): a = sqrt((x'')^2 + (y'')^2) * pixel-to-angle-constant:
-        ddx = savgol_filter(x, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
-        ddy = savgol_filter(y, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
         a = np.sqrt(ddx ** 2 + ddy ** 2) * px_to_deg_constant
         return v, a
 
@@ -1671,15 +1675,20 @@ class REMoDNaVDetector(BaseDetector):
             max_pso_duration=self.max_pso_duration_ms / cnst.MILLISECONDS_PER_SECOND,
         )
         xy = np.rec.fromarrays([x, y], names="{},{}".format(cnst.X, cnst.Y), formats="<f8,<f8")
-        pp = classifier.preproc(
-            xy,
-            max_vel=self.max_velocity,
-            savgol_polyord=self.savgol_filter_polyorder,
-            savgol_length=self._savgol_length_s(),
-            median_filter_length=self.median_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
-            min_blink_duration=self.min_blink_duration_ms / cnst.MILLISECONDS_PER_SECOND,
-            dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
-        )
+        savgol_length_s = self._savgol_length_s()
+        try:
+            pp = classifier.preproc(
+                xy,
+                max_vel=self.max_velocity,
+                savgol_polyord=self.savgol_filter_polyorder,
+                savgol_length=savgol_length_s,
+                median_filter_length=self.median_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
+                min_blink_duration=self.min_blink_duration_ms / cnst.MILLISECONDS_PER_SECOND,
+                dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
+            )
+        except ValueError as err:
+            raise_if_edge_nan(err, "REMoDNaVDetector", x, y, int(savgol_length_s * self.sr))  # see #35
+            raise
         detected_events = classifier(pp, classify_isp=True, sort_events=True)   # returns a list of dicts, each dict is a single gaze event
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
         return self._events_to_labels(labels, detected_events, self.sr, self.__LABEL_MAPPING)
