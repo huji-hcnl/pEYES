@@ -541,6 +541,32 @@ class TestREMoDNaVDetector(unittest.TestCase):
         self.assertIn(EventLabelEnum.SACCADE, labels)
 
 
+class TestREMoDNaVEventsToLabels(unittest.TestCase):
+
+    def test_blink_sample_is_not_overwritten_by_an_event(self):
+        """ Guards D-5: an event spanning blink samples leaves them as BLINK. """
+        labels = np.full(20, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        labels[8:12] = EventLabelEnum.BLINK
+        events = [{"start_time": 0.005, "end_time": 0.015, "label": "SACC"}]
+        out = REMoDNaVDetector._events_to_labels(labels, events, 1000.0, {"SACC": EventLabelEnum.SACCADE})
+        self.assertTrue(all(out[8:12] == EventLabelEnum.BLINK))
+        self.assertTrue(all(out[5:8] == EventLabelEnum.SACCADE))
+        self.assertTrue(all(out[12:15] == EventLabelEnum.SACCADE))
+
+    def test_spans_are_end_exclusive(self):
+        """ Guards D-24: adjacent events do not share their boundary sample, so widths equal end minus start. """
+        labels = np.full(20, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        events = [
+            {"start_time": 0.000, "end_time": 0.010, "label": "SACC"},
+            {"start_time": 0.010, "end_time": 0.015, "label": "FIXA"},
+        ]
+        mapping = {"SACC": EventLabelEnum.SACCADE, "FIXA": EventLabelEnum.FIXATION}
+        out = REMoDNaVDetector._events_to_labels(labels, events, 1000.0, mapping)
+        self.assertEqual(10, int(np.sum(out == EventLabelEnum.SACCADE)))
+        self.assertEqual(5, int(np.sum(out == EventLabelEnum.FIXATION)))
+        self.assertEqual(EventLabelEnum.UNDEFINED, out[15])
+
+
 class TestFrozenDefaultsFollowLiveConfig(unittest.TestCase):
     """
     D-13: IDTDetector/NHDetector/REMoDNaVDetector's config-derived defaults used to be bound as default values

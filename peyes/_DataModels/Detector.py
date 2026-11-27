@@ -1618,11 +1618,22 @@ class REMoDNaVDetector(BaseDetector):
         )
         detected_events = classifier(pp, classify_isp=True, sort_events=True)   # returns a list of dicts, each dict is a single gaze event
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
-        for i, event in enumerate(detected_events):  # noqa: B007  # `i` unused; left as-is, REMoDNaV is article-facing
-            start_sample = round(event["start_time"] * self.sr)
-            end_sample = round(event["end_time"] * self.sr)
-            label = self.__LABEL_MAPPING[event["label"]]
-            labels[start_sample:end_sample+1] = label
+        return self._events_to_labels(labels, detected_events, self.sr, self.__LABEL_MAPPING)
+
+    @staticmethod
+    def _events_to_labels(
+            labels: np.ndarray, detected_events: list, sr: float, label_mapping: Dict[str, EventLabelEnum]
+    ) -> np.ndarray:
+        """
+        Writes each detected event's label into the per-sample labels. Spans are end-exclusive, and blink samples
+        (snapshotted before any write) are never overwritten.
+        """
+        is_blinks = labels == EventLabelEnum.BLINK
+        for event in detected_events:
+            start_sample = round(event["start_time"] * sr)
+            end_sample = min(round(event["end_time"] * sr), len(labels))
+            span = np.arange(start_sample, end_sample)
+            labels[span[~is_blinks[span]]] = label_mapping[event["label"]]
         return labels
 
     @property
