@@ -1216,14 +1216,12 @@ class NHDetector(BaseDetector):
         ]
         # each chunk is a possible saccade, find the onset and offset of each saccade
         saccades_info = {}  # saccade_id -> (start_idx, peak_idx, end_idx, offset_threshold)
-        for i, chunk in enumerate(chunks_above_pt):
+        for chunk in chunks_above_pt:
             peak_idx: int = int(chunk[0])
             # find the onset of the saccade: the 1st local minimum preceding the peak with v<=OnT
-            # D-8: skipping saccades whose onset search falls back to index 0 (unverified, not a real local
-            # minimum) would change which saccades NHDetector emits for any trial where a real saccade's
-            # onset search legitimately runs to the start of the recording - can't rule that out for the
-            # article's actual trials without the real data, so left as-is pending the same review as D-2/D-16.
-            onset_idx = self.__find_local_minimum_index(v, peak_idx, ont, move_back=True)
+            onset_idx = self._find_local_minimum_index(v, peak_idx, ont, move_back=True)
+            if onset_idx is None:
+                continue  # no verified onset before the start of the data: skip, don't fabricate one
             # calculate the offset threshold: OfT = a * OnT + b * OtT
             # note the locally adaptive term: OtT = mean(v) + 3 * std(v) for the min_fixation_samples before the onset
             window_start_idx = max(0, onset_idx - self.min_fixation_samples)
@@ -1235,8 +1233,11 @@ class NHDetector(BaseDetector):
                 offset_threshold = ont
             # save saccade info
             last_peak_idx: int = int(chunk[-1])
-            offset_idx = self.__find_local_minimum_index(v, last_peak_idx, offset_threshold, move_back=False)
-            saccades_info[i] = (onset_idx, peak_idx, offset_idx, offset_threshold)
+            offset_idx = self._find_local_minimum_index(v, last_peak_idx, offset_threshold, move_back=False)
+            if offset_idx is None:
+                continue  # no verified offset before the end of the data
+            # keyed by the number of saccades kept, so keys stay contiguous (_detect_psos indexes them 0..N-1)
+            saccades_info[len(saccades_info)] = (onset_idx, peak_idx, offset_idx, offset_threshold)
         return saccades_info
 
     def _detect_psos(
@@ -1284,18 +1285,21 @@ class NHDetector(BaseDetector):
             if any(is_peak_in_window):
                 last_peak = np.where(is_peak_in_window)[0][-1]
                 last_offset_idx = saccade_offset_idxs[last_peak]
-                # D-7: switching .max() to np.nanmax() here changes the outcome whenever either window
-                # contains NaN (v_copy is the denoised array, so noise-masked samples can fall inside a
-                # saccade/PSO-adjacent window) - confirmed via direct testing this is not a no-op, so it
-                # needs the same article-impact review as the rest of the NH cluster, not a quick fix here.
-                if v[start_idx: last_offset_idx].max() < v[sac_onset_idx: sac_offset_idx].max():
-                    # only allow high PSO if its max velocity is below the previous saccade's max velocity
-                    is_high_pso = True
-                    end_idx = max([end_idx, last_offset_idx])
+                # v is the denoised array, so noise-masked (NaN) samples can fall inside either window; an
+                # all-NaN window means "not high" rather than a guess
+                left_window = v[start_idx: last_offset_idx]
+                right_window = v[sac_onset_idx: sac_offset_idx]
+                if np.any(~np.isnan(left_window)) and np.any(~np.isnan(right_window)):
+                    if np.nanmax(left_window) < np.nanmax(right_window):
+                        # only allow high PSO if its max velocity is below the previous saccade's max velocity
+                        is_high_pso = True
+                        end_idx = max([end_idx, last_offset_idx])
 
             # move forward from the last sample above the threshold to find the first local minimum
             window = v[end_idx: len(v)]
-            min_idx_in_window = self.__find_local_minimum_index(window, 0, sac_offset_threshold, move_back=False)
+            min_idx_in_window = self._find_local_minimum_index(window, 0, sac_offset_threshold, move_back=False)
+            if min_idx_in_window is None:
+                min_idx_in_window = 0  # the search never tests index 0, so this is always 0 (keeps current behaviour)
             end_idx += min_idx_in_window
             if end_idx - start_idx > max_pso_samples:
                 # PSO is too long, ignore it
@@ -1336,38 +1340,43 @@ class NHDetector(BaseDetector):
         :return: array of classified samples
         """
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
+        is_blinks = labels == EventLabelEnum.BLINK  # snapshot before the writes: blinks are never overwritten
         for val in saccade_info.values():
             onset_idx, _, offset_idx, _ = val
-            labels[onset_idx: offset_idx] = EventLabelEnum.SACCADE
+            span = np.arange(onset_idx, offset_idx)
+            labels[span[~is_blinks[span]]] = EventLabelEnum.SACCADE
         for val in pso_info.values():
             start_idx, end_idx, is_high = val
             if is_high and not allow_high_psos:
                 # high PSO are essentially saccades that immediately follow a previous saccade
                 continue
-            labels[start_idx: end_idx] = EventLabelEnum.PSO
+            span = np.arange(start_idx, end_idx)
+            labels[span[~is_blinks[span]]] = EventLabelEnum.PSO
 
-        is_blinks = labels == EventLabelEnum.BLINK
         is_saccade = labels == EventLabelEnum.SACCADE
         is_pso = labels == EventLabelEnum.PSO
         labels[~(is_noise | is_saccade | is_pso | is_blinks)] = EventLabelEnum.FIXATION
         return labels
 
     @staticmethod
-    def __find_local_minimum_index(arr: np.ndarray, idx: int, min_thresh=np.inf, move_back=False) -> int:
+    def _find_local_minimum_index(
+            arr: np.ndarray, idx: int, min_thresh=np.inf, move_back: bool = False
+    ) -> Optional[int]:
         """
         Finds a local minimum in the array (an element that is smaller than its neighbors) starting from the given index.
         :param arr: the array to search in
         :param idx: the starting index
         :param min_thresh: the minimum value for a local minimum    (default: infinity)
         :param move_back: whether to move back or forward from the starting index   (default: False)
-        :return: the index of the local minimum
+        :return: the index of the local minimum, or None if the search reaches the array edge without finding one
+            (the edge samples themselves are never tested)
         """
         while 0 < idx < len(arr) - 1:
             if arr[idx] < min_thresh and arr[idx] < arr[idx + 1] and arr[idx] < arr[idx - 1]:
                 # idx is a local minimum
                 return idx
             idx = idx - 1 if move_back else idx + 1
-        return idx
+        return None
 
 
 class REMoDNaVDetector(BaseDetector):

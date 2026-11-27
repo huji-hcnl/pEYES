@@ -450,6 +450,81 @@ class TestNHDetectorSeedAndWindow(unittest.TestCase):
             np.testing.assert_allclose(v, np.sqrt(dx ** 2 + dy ** 2) * deg_per_px, rtol=1e-10)
 
 
+class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
+
+    @staticmethod
+    def _nh() -> NHDetector:
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        det._sr = 500.0
+        return det
+
+    def test_blink_inside_saccade_span_survives(self):
+        """ Guards D-5: a saccade span never overwrites blink samples. """
+        labels = np.full(30, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        labels[10:15] = EventLabelEnum.BLINK
+        out = NHDetector._classify_samples(labels, np.zeros(30, dtype=bool), {0: (5, 8, 20, 50.0)}, {}, True)
+        self.assertTrue(all(out[10:15] == EventLabelEnum.BLINK))
+        self.assertTrue(all(out[5:10] == EventLabelEnum.SACCADE))
+        self.assertTrue(all(out[15:20] == EventLabelEnum.SACCADE))
+
+    def test_blink_inside_pso_span_survives(self):
+        """ Guards D-5: a PSO span never overwrites blink samples. """
+        labels = np.full(30, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        labels[22:25] = EventLabelEnum.BLINK
+        out = NHDetector._classify_samples(
+            labels, np.zeros(30, dtype=bool), {0: (5, 8, 15, 50.0)}, {0: (16, 26, False)}, True
+        )
+        self.assertTrue(all(out[22:25] == EventLabelEnum.BLINK))
+        self.assertTrue(all(out[16:22] == EventLabelEnum.PSO))
+
+    @staticmethod
+    def _pso_velocities() -> np.ndarray:
+        v = np.full(60, 10.0)
+        v[10:20] = 300.0
+        v[21:24] = 60.0
+        v[24:30] = 200.0
+        return v
+
+    def test_pso_detection_with_real_data_is_unchanged(self):
+        """ Guards D-7: the NaN-safe maximum still detects a PSO on fully finite velocities. """
+        pso_info = self._nh()._detect_psos(self._pso_velocities(), {0: (10, 15, 20, 50.0), 1: (24, 26, 30, 50.0)})
+        self.assertIn(0, pso_info)
+
+    def test_all_nan_window_is_not_a_high_pso(self):
+        """ Guards D-7: an all-NaN comparison window yields no high-PSO call and no warning. """
+        v = self._pso_velocities()
+        v[21:30] = np.nan
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0), 1: (24, 26, 30, 50.0)})
+        if 0 in pso_info:
+            self.assertFalse(pso_info[0][2])
+
+    def test_local_minimum_search_returns_none_when_exhausted(self):
+        """ Guards D-8: a search that reaches the array edge without a minimum returns None, not the edge index. """
+        arr = np.arange(20, dtype=float)
+        self.assertIsNone(NHDetector._find_local_minimum_index(arr, idx=15, min_thresh=np.inf, move_back=True))
+
+    def test_local_minimum_search_finds_a_real_minimum(self):
+        """ Guards D-8: a genuine local minimum is still returned. """
+        arr = np.array([10.0, 8.0, 3.0, 7.0, 9.0, 11.0, 13.0, 15.0])
+        self.assertEqual(2, NHDetector._find_local_minimum_index(arr, idx=6, min_thresh=np.inf, move_back=True))
+
+    def test_saccade_without_a_verified_onset_is_dropped(self):
+        """ Guards D-8: a rising ramp has no onset minimum, so its saccade is skipped rather than set to index 0. """
+        v = np.concatenate([np.linspace(10, 300, 15), np.full(10, 10.0)])
+        self.assertEqual(0, len(self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)))
+
+    def test_saccade_keys_stay_contiguous_after_a_skip(self):
+        """ Guards D-8: the surviving saccade is keyed 0 even though an earlier chunk was skipped. """
+        rng = np.random.default_rng(5)
+        rising = np.linspace(10, 300, 15)
+        dip = np.array([300.0, 300.0, 250.0, 150.0, 60.0, 20.0, 60.0, 150.0, 250.0, 300.0, 300.0])
+        tail = np.full(10, 10.0) + rng.normal(0, 0.5, size=10)
+        v = np.concatenate([rising, np.full(5, 10.0), dip, tail])
+        self.assertEqual({0}, set(self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0).keys()))
+
+
 class TestREMoDNaVDetector(unittest.TestCase):
     """
     Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions. The trial carries
