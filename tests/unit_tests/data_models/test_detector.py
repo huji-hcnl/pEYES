@@ -241,8 +241,36 @@ class TestIDTDetector(unittest.TestCase):
             dispersion_threshold=0,
         )
 
+    def test_trailing_samples_are_labeled(self):
+        """ Guards D-10: samples left over when the window loop runs out of room are classified, not left UNDEFINED. """
+        det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.0,
+                          window_duration=10.0)
+        det._sr = _SAMPLING_RATE_HZ
+        n = 12
+        t, x, y = np.arange(n) * _DT_MS, np.full(n, 500.0), np.full(n, 500.0)
+        jump = _deg_to_px(2.0) * 5.0
+        x[10] += jump
+        x[11] += 2 * jump
+        labels = np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(out[:10] == EventLabelEnum.FIXATION))
+        self.assertTrue(all(out[10:] == EventLabelEnum.SACCADE))
+
 
 class TestIDVTDetector(unittest.TestCase):
+
+    def test_sample_without_velocity_is_not_smooth_pursuit(self):
+        """ Guards D-11: a non-fixation sample with NaN velocity (the first one) is not swept into smooth pursuit. """
+        det = IDVTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.0, window_duration=10.0,
+        )
+        det._sr = _SAMPLING_RATE_HZ
+        n = 30
+        t, x, y = np.arange(n) * _DT_MS, np.full(n, 500.0), np.full(n, 500.0)
+        x[0] += 1000.0
+        labels = np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(EventLabelEnum.UNDEFINED, out[0])
 
     def test_stationary_window_is_fixation(self):
         det = IDVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7)

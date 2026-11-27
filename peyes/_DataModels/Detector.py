@@ -594,6 +594,12 @@ class IDVTDetector(IDTDetector, IVTDetector):
     3. The remaining samples have lower velocity than the saccade threshold, and higher dispersion than the fixation
         threshold. These are classified as smooth pursuits.
 
+    Note: this deliberately deviates from the literal definition in Komogortsev & Karpov (2013), where smooth pursuit
+    is "neither fixation nor saccade". Samples without a finite velocity (e.g., the first sample, or samples next to
+    missing data) can be neither confirmed as slow nor as fast, so under the literal definition they would be labelled
+    as smooth pursuit. Missing data must not become a real event label, so smooth pursuit is an explicit condition:
+    a non-fixation sample whose velocity is positively known to be below the saccade threshold.
+
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
     :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
@@ -668,7 +674,7 @@ class IDVTDetector(IDTDetector, IVTDetector):
             self, t, x, y, labels, viewer_distance_cm, pixel_size_cm
         )
         is_saccade = (ivt_labels == EventLabelEnum.SACCADE) & ~is_fixation
-        is_smooth_pursuit = ~is_fixation & ~is_saccade
+        is_smooth_pursuit = ~is_fixation & (ivt_labels == EventLabelEnum.FIXATION)
 
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
         labels[(labels == EventLabelEnum.UNDEFINED) & is_fixation] = EventLabelEnum.FIXATION
