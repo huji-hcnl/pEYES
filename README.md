@@ -46,9 +46,11 @@ env\Scripts\activate  # on Windows; use `source env/bin/activate` on macOS/Linux
 pip install -e .
 ```
 
-Upgrading from 0.1.0? Read [CHANGELOG.md](CHANGELOG.md) first: 0.2.0 is a correctness release, and some
-of its fixes change values that earlier versions returned. Known issues, including any deferred fixes, are
-also tracked there and cross-referenced to GitHub issues.
+Upgrading? Read [CHANGELOG.md](CHANGELOG.md) first: 0.2.0 is a correctness release, and 1.0.0 deliberately changes
+values that the article reports (velocities, the I-VT/I-VVT thresholds, and the Engbert, NH, REMoDNaV and I-DT
+detectors), so some fixes change values that earlier versions returned. Known issues, including any deferred fixes,
+are also tracked there and cross-referenced to GitHub issues. To reproduce the article's own numbers, install a
+version below 1.0 (`pip install "peyes<1"`).
 
 ## Usage
 This package is intended for scientific use, and is designed to be easy to use for anyone with basic python knowledge.  
@@ -88,9 +90,14 @@ We are grateful for the support of the [Center for Interdisciplinary Data Scienc
 her assistance in publishing this package.
 
 ## Versioning
-[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. The current release,
-v0.2.1, includes bug fixes, efficiency improvements, and validated Python 3.14 support (see
-[CHANGELOG.md](CHANGELOG.md) for details), but **reproduces v0.1.0's exact detection, matching, and metric
-values on the article's own datasets and pipeline** - verified bit-for-bit against the real data behind the
-publication, not just checked for "no conclusions changed". v0.2.1 changes no package code at all relative to
-v0.2.0 (only tests, CI, and documentation), so this holds for it too.
+[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. Releases 0.2.0 to 0.2.2
+fix bugs, improve efficiency and validate Python 3.14, and **reproduce v0.1.0's exact detection, matching, and metric
+values on the article's own datasets and pipeline** (verified bit-for-bit against the real data behind the
+publication, not just checked for "no conclusions changed").
+
+Version 1.0.0 deliberately **departs** from the article: it applies the code-review findings that earlier releases
+left open because fixing them changes reported values (angular velocities and the thresholds converted from them, and
+the Engbert, NH, REMoDNaV, I-DVT and I-DT detectors). Re-running the article's analysis with it changes none of the
+article's conclusions (no test changes significance, effect-size band or direction), but it does not reproduce the
+article's numbers; [CHANGELOG.md](CHANGELOG.md) lists every change and its effect on the published results. Use v0.1.0
+or a 0.2.x release to reproduce the article exactly.
