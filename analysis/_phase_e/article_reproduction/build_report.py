@@ -2,7 +2,7 @@
 Builds the HTML report comparing every in-scope published result of Nir & Deouell (2026) before and after the
 merged Phase E fixes, from the two bundles lund2013_report_data.py / hfc_report_data.py wrote, plus the post-hoc
 pairwise analysis report_posthoc.py computes from them. Two arms are compared throughout: the published code, re-run
-("published"), and the corrected code with every still-deferred fix merged ("corrected"). One self-contained page:
+("published"), and pEYES v1.0, the released package ("v1.0"). One self-contained page:
 inline CSS, inline SVG charts, no scripts.
 
 Run: python -m analysis._phase_e.article_reproduction.build_report <output.html>
@@ -26,8 +26,8 @@ from analysis._phase_e.article_reproduction.report_style import (
 )
 
 TITLE = "pEYES Result Audit"
-DESCRIPTION = ("Every in-scope result of Nir and Deouell (2026) recomputed with the published and with the corrected "
-               "detectors: significance flips, effect-size changes, post-hoc tests of whether Engbert is really "
+DESCRIPTION = ("Every in-scope result of Nir and Deouell (2026) recomputed with the published code and with "
+               "pEYES v1.0: significance flips, effect-size changes, post-hoc tests of whether Engbert is really "
                "overtaken, and where the printed article and the released code disagree.")
 DETECTOR_ORDER = list(DETECTOR_NAMES)
 EFFECT_LABEL = {"W": "Kendall's W", "eta2": "η² (H)", "r": "rank-biserial r"}
@@ -122,7 +122,7 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
 
 def omnibus_table(rows: List[dict], with_item: bool = False, show_leader: bool = True) -> str:
     headers = ([th("Dataset / item")] if with_item else []) + [
-        th("Measure"), th("GT", "c"), th("Printed", "n"), th("Published code", "n"), th("Corrected code", "n"),
+        th("Measure"), th("GT", "c"), th("Printed", "n"), th("Published code", "n"), th("pEYES v1.0", "n"),
         th("Change", "n"), th("Effect size", "n"), th("Cohen category", "c"),
     ] + ([th("Top-ranked", "c")] if show_leader else []) + [th("Flags", "c")]
     body = [omnibus_row_html(r, with_item, show_leader) for r in rows]
@@ -178,11 +178,11 @@ def section_table2(lund: dict) -> str:
         rows.append("<tr>" + cells + "</tr>")
     group = ('<tr class="grp"><th colspan="4"></th><th class="c" colspan="6">% of samples by label</th>'
              '<th class="c" colspan="5">% of events by label</th><th colspan="2"></th></tr>')
-    headers = [th("Stimulus"), th("Ann.", "c"), th("Samples", "n"), th("Events", "n")] +         [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")] +         [th("Shipped vs corrected events, max diff", "c"), th("Printed Table 2 row")]
+    headers = [th("Stimulus"), th("Ann.", "c"), th("Samples", "n"), th("Events", "n")] +         [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")] +         [th("Shipped vs v1.0 events, max diff", "c"), th("Printed Table 2 row")]
     return (
         '<h3>Raw annotation statistics<span class="ref">Table 2</span></h3>'
         '<p class="note">Regenerated from the raw annotations by the same code as <code>label_distribution.ipynb</code>, once '
-        'with the shipped event constructor and once with the C-1-corrected one. No detector is involved, and C-1 only '
+        'with the shipped event constructor and once with the v1.0 one (C-1). No detector is involved, and C-1 only '
         'changes derived velocity values, so both must agree exactly. They do (next to last column). Cells in bold orange are '
         'regenerated values that fall outside the printed one-decimal rounding.</p>'
         + table(headers, rows, group_row=group)
@@ -219,10 +219,10 @@ def section_table3(lund: dict) -> str:
         'threshold. Only the velocity cells depend on an implementation detail that C-1 changes (the wrong '
         'angular-velocity transform in <code>Event.velocities()</code>); every other cell is identical before and '
         'after. Percentage-point change and Cohen\'s h between the two rates are shown.</p>'
-        + table([th("Event"), th("Criterion"), th("Printed", "n"), th("Re-run, shipped", "n"), th("C-1 corrected", "n"),
+        + table([th("Event"), th("Criterion"), th("Printed", "n"), th("Re-run, shipped", "n"), th("v1.0 (C-1)", "n"),
                  th("Change, pp", "n"), th("Cohen's h", "n")], rows)
         + '<h4 class="sub">Percentages quoted in the Methods text next to Table 3</h4>'
-        + table([th("Statement"), th("Shipped", "n"), th("C-1 corrected", "n"), th("", "c")], stmts)
+        + table([th("Statement"), th("Shipped", "n"), th("v1.0 (C-1)", "n"), th("", "c")], stmts)
     )
 
 
@@ -254,7 +254,7 @@ def section_fig1(lund: dict) -> str:
                 f'<small>d {fnum(ch["duration_d"], 2, True)}, {esc(ch["duration_category"] or "")}</small></td>'
                 f'<td class="n">{pair(fnum(np.median(pub["amplitude"]), 2), fnum(np.median(new["amplitude"]), 2))}'
                 f'<small>d {fnum(ch["amplitude_d"], 2, True)}, {esc(ch["amplitude_category"] or "")}</small></td></tr>')
-        headers = [th("Labeler"), th("Events, published", "n"), th("Events, corrected", "n"),
+        headers = [th("Labeler"), th("Events, published", "n"), th("Events, v1.0", "n"),
                    th("Change", "n"), th("Median duration, ms", "n"), th("Median amplitude, deg", "n")]
         out.append(f'<h4 class="sub">{event.title()}s</h4>' + table(headers, rows))
     return "".join(out)
@@ -475,7 +475,7 @@ the value printed in the article (to its printed precision) and the exact output
 <div class="callout"><p><b>Where the released code and the printed article part ways, the released code is the reference.</b>
 The published arm equals the authors' committed notebook output except for {adaptive_bad} NH and REMoDNaV saccade-boundary cells and
 a few Kruskal-Wallis values (below), while the printed article differs from that same committed output in the places listed under
-"Printed article versus released code". None of those differences involve the fixes, so they are reported, not corrected.</p></div>
+"Printed article versus released code". None of those differences involve the fixes, so they are reported, not fixed.</p></div>
 {count_table}
 
 <h3>Residual differences from the committed output</h3>
@@ -652,7 +652,7 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     return f"""
 <section id="summary"><h2>What changed</h2>
 <p class="lede">Every in-scope result of the article was recomputed by the article's own analysis code, once with the detectors as published
-and once with all still-deferred fixes merged ("corrected"). This section lists what moved; the next section asks whether Engbert is really
+and once with pEYES v1.0, the released package ("v1.0"). This section lists what moved; the next section asks whether Engbert is really
 overtaken where another detector now ranks first, and the sections after it show each result side by side.</p>
 <dl class="facts">
   <div><dt>Omnibus tests compared</dt><dd>{n_tests}<small>{n_lund} Lund2013 image, {n_hfc} HFC image</small></dd></div>
@@ -671,7 +671,7 @@ overtaken where another detector now ranks first, and the sections after it show
 printed pairwise cells significant that the article prints as not significant, and none the other way; no significant result reverses direction. Of the {n_stated} statements the article makes on these
 tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with the correct test and {outcomes["only_printed"]} only as printed. Details in
 <a href="#posthoc-error">The article's post-hoc test was the wrong one</a>.</p></div>
-<div class="callout"><p><b>No overtake of Engbert is confirmed.</b> The corrected code changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests,
+<div class="callout"><p><b>No overtake of Engbert is confirmed.</b> v1.0 changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests,
 but in none of them is the difference significant under the correct (block-aware) post-hoc test, the article's own test or a paired Wilcoxon test, and in {n_eq} of the {len(focus)}
 the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a href="#engbert">Is Engbert really overtaken?</a></p></div>
 
@@ -754,7 +754,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
         "Kruskal-Wallis tests on the matched onset and offset time differences (matches within 20 samples), pooled over recordings. Hit rate, RTO and RTD follow.",
         rows_of(lund, "Table 4 / Fig. 3 / Appendix F2"), show_leader=False)}
 <h4 class="sub">Hit rate, RTO and RTD per detector</h4>
-{alignment_tables(lund, "Table 4", ["fixation", "saccade"], "Each cell reads published code, then corrected code.")}</div>
+{alignment_tables(lund, "Table 4", ["fixation", "saccade"], "Each cell reads published code, then v1.0.")}</div>
 <div id="f45">{item_block("Fixation boundary sensitivity", "Fig. 4, Appendix G2",
         "Friedman tests on per-recording d' for fixation onsets and offsets at a 5-sample window.", rows_of(lund, "Fig. 4 / Appendix G2"))}
 {item_block("Saccade boundary sensitivity", "Fig. 5, Appendix H2",
@@ -776,7 +776,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
         "The article prints only the alignment table; the notebook also runs Kruskal-Wallis tests on the matched time differences, shown here.",
         rows_of(hfc, "Appendix J1 (Table 28)"), show_leader=False)}
 <h4 class="sub">Hit rate, RTO and RTD per detector</h4>
-{alignment_tables(hfc, "Appendix J1 (Table 28)", ["fixation"], "Each cell reads published code, then corrected code.")}</div>
+{alignment_tables(hfc, "Appendix J1 (Table 28)", ["fixation"], "Each cell reads published code, then v1.0.")}</div>
 <div id="k3">{item_block("Fixation boundary sensitivity", "Appendix K3 (Table 29)",
         "Friedman tests on d' for fixation onsets and offsets at a 5-sample window.", rows_of(hfc, "Appendix K3 (Table 29)"))}</div>
 <div id="l">{item_block("Onset versus offset sensitivity", "Appendix L (Table 32, HFC rows)",
@@ -793,14 +793,14 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
 <dt>Pairwise post-hoc tests</dt><dd>The correct tests are primary: the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>, detectors ranked within each recording) after each Friedman test, run through the article's own <code>_statistical_analysis</code> with only the post-hoc call swapped (<code>posthoc_corrected.py</code>), and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (the article's own, correct as it stands). The article's procedure, <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists (independent groups), is kept for comparison; it reproduces every printed marker. All p-values are scikit-posthocs'; my own code only cross-checks them, supplies the pooled ranks that define direction under the article's test, and adds Friedman's tie correction as a sensitivity check.</dd>
 <dt>Direct pair tests</dt><dd>For the tests whose top-ranked detector changes: a two-sided paired Wilcoxon signed-rank test (Pratt zeros) on the per-recording scores of Engbert and the rival, Holm-adjusted across those tests; the Hodges-Lehmann pseudo-median of the paired differences with its exact distribution-free 95% and 90% intervals (the set of shifts the signed-rank test does not reject, valid when the differences are symmetric about the shift, as the test assumes). Equivalence within a margin is two one-sided signed-rank tests at 5%, which is the same as the exact 90% interval lying inside the margin.</dd>
 <dt>Effect sizes</dt><dd>Kendall's W = Q / (N (k - 1)) with Cohen's 0.1 / 0.3 / 0.5; eta squared (H) = (H - k + 1) / (n - k) with 0.01 / 0.06 / 0.14; matched-pairs rank-biserial r from the same signed ranks with 0.1 / 0.3 / 0.5; Cohen's h for rate changes and Cohen's d (pooled SD) for RTO changes, both with 0.2 / 0.5 / 0.8.</dd>
-<dt>Flags</dt><dd>A <i>significance flip</i> is a change across p = 0.05. A <i>category shift</i> is a change of Cohen band for the effect size. A <i>direction change</i> is a sign change of the onset-offset effect. All are computed published to corrected.</dd>
+<dt>Flags</dt><dd>A <i>significance flip</i> is a change across p = 0.05. A <i>category shift</i> is a change of Cohen band for the effect size. A <i>direction change</i> is a sign change of the onset-offset effect. All are computed published to v1.0.</dd>
 <dt>Checks</dt><dd>Kendall's W is computed from the very matrix the article's Friedman function received (its recomputed Q equals the function's Q in every row), the Wilcoxon T+ equals scipy's W in every row, the published arm is compared value by value with both the printed article and the authors' committed notebook output, and the published arm's post-hoc matrices are compared with all 798 printed pairwise cells. The exact Hodges-Lehmann interval is unit-tested against the set of shifts that scipy's exact signed-rank test does not reject.</dd>
 </dl>
 </section>"""
 
     nav = """
 <nav class="index" aria-label="Sections">
-<p class="brand">pEYES Result Audit<small>Nir and Deouell (2026), published versus corrected detectors</small></p>
+<p class="brand">pEYES Result Audit<small>Nir and Deouell (2026), published code versus pEYES v1.0</small></p>
 <h4>Overview</h4><a href="#summary">What changed</a><a href="#repro">Does the published arm reproduce the article</a><a href="#method">How this was computed</a>
 <h4>Post-hoc tests</h4><a href="#posthoc-error">The wrong post-hoc test</a><a href="#posthoc-method">Which test the article ran</a><a href="#engbert">Is Engbert really overtaken</a><a href="#engbert-claim">The article's claim about Engbert</a><a href="#flips">Pairwise cells that flip</a>
 <h4>Lund2013</h4><a href="#t2">Table 2</a><a href="#t3">Table 3</a><a href="#f1">Fig. 1</a><a href="#f2">Fig. 2, Appendix D2</a><a href="#e2">Appendix E2</a><a href="#t4">Table 4, Fig. 3, F2</a><a href="#f45">Fig. 4 and 5, G2, H2</a><a href="#f6">Fig. 6, L3</a>

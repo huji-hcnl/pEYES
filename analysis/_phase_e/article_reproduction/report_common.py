@@ -3,8 +3,8 @@ Machinery shared by lund2013_report_data.py and hfc_report_data.py: two detector
 article's own `analysis/statistics/` functions, effect sizes with Cohen's benchmark categories, and the flip /
 category-shift / sign-change flags the HTML report summarizes.
 
-Arms (see lund2013_helpers.py): "pub" = published-equivalent (the article), "new" = all still-deferred Phase E
-fixes merged (the corrected code). Flags are computed pub -> new.
+Arms (see lund2013_helpers.py): "pub" = published-equivalent (the article), "new" = pEYES v1.0
+(the released package). Flags are computed pub -> new.
 
 Effect sizes (one per test family, each with the benchmark set the report cites):
     Friedman         Kendall's W = Q / (N (k - 1))       benchmarks 0.1 / 0.3 / 0.5  (N complete blocks, k groups)

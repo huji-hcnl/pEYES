@@ -235,7 +235,7 @@ def claims_table(entries: List[dict]) -> str:
             f'<td class="c">{fail_cell(e["article"], many)}</td><td class="c">{fail_cell(e["block"], many)}</td>'
             f'<td class="c">{ratio_chip(e["block_new"]["ok"], e["block_new"]["n"])}</td><td>{chip(label, kind)}</td></tr>')
     return table([th("Statement"), th("Says"), th("GT", "c"), th("As printed<br>(article's test)", "c"),
-                  th("Correct test", "c"), th("Correct test,<br>corrected code", "c"), th("Outcome")], rows, classes="wrap")
+                  th("Correct test", "c"), th("Correct test,<br>v1.0", "c"), th("Outcome")], rows, classes="wrap")
 
 
 def evidence_block(results: Dict[str, dict]) -> str:
@@ -376,7 +376,7 @@ functions, to see whether that matters. The Kruskal-Wallis tables (Appendix F3 t
 <p class="note">Each printed table has 21 pairs for each of the two annotators. A pair "becomes significant" when p is at or above 0.05 in the printed table (the article's test, reproduced
 exactly) and below it with the block-aware test. "Order of the pair reverses" compares which detector is ahead: by the pooled ranks the article's test compares against the
 within-recording ranks of the correct one. For every significant pair under either test the detector ahead also has the higher mean and the higher median score.
-Over all {all_new["cells"]} cells of all 36 Friedman tests (the printed ones plus the f1 tests) the corrected detectors give {all_new["ns_to_sig"]} cells that become significant and {all_new["sig_to_ns"]} that
+Over all {all_new["cells"]} cells of all 36 Friedman tests (the printed ones plus the f1 tests) v1.0 gives {all_new["ns_to_sig"]} cells that become significant and {all_new["sig_to_ns"]} that
 loses significance (published code: {all_pub["ns_to_sig"]} and {all_pub["sig_to_ns"]}).</p>
 {by_table_rows(results, facts)}
 
@@ -398,7 +398,7 @@ A statement holds when every pair comparison it requires does (significant with 
 On {esc(c["extreme"]["measure"])} ({DATASET_LABEL[c["extreme"]["dataset"]]}, GT {esc(c["extreme"]["gt"])}), {esc(det_name(ahead))} scores higher than {esc(det_name(behind))} in {wins} of {n_rec} recordings:
 p = {fp(c["extreme"]["p_article"])} in the printed table, p = {fp(c["extreme"]["p_block"])} with the correct test.</p>
 <p class="note"><b>The fix</b> is a one-line change of the post-hoc call to the block-aware test after dropping incomplete recordings, as <code>friedman_nemenyi</code> already does for the Friedman test itself
-(<code>analysis/_phase_e/posthoc_corrected.py</code>, unit-tested; not applied to <code>analysis/statistics/</code>, like every other Phase E item). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
+(<code>analysis/_phase_e/posthoc_corrected.py</code>, unit-tested; not applied to <code>analysis/statistics/</code>). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
 the article's procedure is its unchanged <code>posthoc_nemenyi</code> call, the correct one is <code>posthoc_nemenyi_friedman</code> run through the article's own statistics functions, which return
 the same Friedman statistics and p-values and differ only in the post-hoc matrices ({verified_text}).
 Recorded as finding A-17 in <code>docs/CODE_REVIEW.md</code>, in Phase E.</p>
@@ -429,7 +429,7 @@ def significance_table(focus: List[dict]) -> str:
             f'<td class="n">{fp(new["p_block"])} / {fp(new["p_article"])}</td>'
             f'<td class="n">{fp(new["p_direct"])}<small>Holm {fp(f["p_direct_holm_new"])}</small></td>'
             f'<td class="c">{verdict}</td></tr>')
-    headers = [th("Test"), th("Top-ranked<br>published to corrected", "c"), th("Mean rank<br>Engbert vs rival", "n"),
+    headers = [th("Test"), th("Top-ranked<br>published to v1.0", "c"), th("Mean rank<br>Engbert vs rival", "n"),
                th("Nemenyi p<br>correct / as printed", "n"), th("Paired<br>Wilcoxon p", "n"), th("Verdict", "c")]
     return table(headers, rows)
 
@@ -470,7 +470,7 @@ def answer_block(facts: dict) -> str:
     return f"""
 <h2 id="engbert-h">Is Engbert really overtaken?</h2>
 <p class="lede">The omnibus tests only say that the seven detectors differ. Which detector ranks first is a statement about mean ranks, so a change of the
-top-ranked detector needs a pairwise test before it counts as an overtake. In {len(focus)} of {len(tests)} Friedman tests the corrected code changes
+top-ranked detector needs a pairwise test before it counts as an overtake. In {len(focus)} of {len(tests)} Friedman tests v1.0 changes
 the top-ranked detector ({moves}). Each of them is tested here with the correct post-hoc test, then the article's claim about Engbert is re-checked across all {len(tests)} tests.</p>
 <div class="callout ok"><p><b>No overtake is confirmed.</b> In none of the {len(focus)} tests is the detector that now ranks first significantly better than
 the one it displaced: not under the correct (block-aware) Nemenyi test, not under the article's own post-hoc test, and not under a direct paired Wilcoxon test
@@ -483,7 +483,7 @@ each pair could be called equivalent, and any other margin can be applied by eye
 <h3>Is the detector that now ranks first significantly better?<span class="ref">the {len(focus)} tests where the top-ranked detector changes</span></h3>
 {significance_table(focus)}
 <ul class="findings note">
-<li><b>Values</b> are for the corrected code, except the left side of the top-ranked column (published code). Mean ranks come from the omnibus Friedman test (7 = best).</li>
+<li><b>Values</b> are for v1.0, except the left side of the top-ranked column (published code). Mean ranks come from the omnibus Friedman test (7 = best).</li>
 <li><b>Nemenyi p</b> is the seven-detector post-hoc p-value for the pair, already corrected for all 21 pairs: first the correct, block-aware test, then the article's independent-groups test.</li>
 <li><b>Paired Wilcoxon p</b> tests this pair only, on the per-recording scores the Friedman test ranks (two-sided, Pratt zeros); Holm adjusts across the {len(focus)} tests in the table.{zero_note}</li>
 </ul>
@@ -536,7 +536,7 @@ def exception_table(rows_spec: List[tuple]) -> str:
             f'<td>{ahead_text(t["arms"]["pub"][procedure])}</td><td>{ahead_text(t["arms"]["new"][procedure])}</td></tr>'
             for ds, t, procedure in rows_spec]
     return table([th("Test"), th("GT", "c"), th("Post-hoc test"), th("Ahead of Engbert, published code"),
-                  th("Ahead of Engbert, corrected code")], rows, classes="wrap")
+                  th("Ahead of Engbert, v1.0")], rows, classes="wrap")
 
 
 def section_claim(results: Dict[str, dict]) -> str:
@@ -600,7 +600,7 @@ def flip_row(f: dict) -> str:
 def flip_table(flips: List[dict]) -> str:
     order = sorted(flips, key=lambda f: (DATASETS.index(f["dataset"]), list(ph.PROCEDURES).index(f["procedure"]),
                                          f["test"], f["item"], f["measure"], f["gt"], f["pair"]))
-    return table([th("Test"), th("GT", "c"), th("Pair"), th("Post-hoc test"), th("p, published to corrected", "n"), th("", "c")],
+    return table([th("Test"), th("GT", "c"), th("Pair"), th("Post-hoc test"), th("p, published to v1.0", "n"), th("", "c")],
                  [flip_row(f) for f in order], classes="wrap")
 
 
@@ -621,7 +621,7 @@ def section_flips(results: Dict[str, dict], facts: dict) -> str:
                 if facts["clear_engbert_or_nh"] else "")
     return f"""
 <h3 id="flips">Pairwise cells that change significance<span class="ref">Appendices D3 to H4, I3 to I6, K4, K5</span></h3>
-<p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against corrected code, at p = 0.05. With the correct post-hoc tests
+<p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against v1.0, at p = 0.05. With the correct post-hoc tests
 (block-aware Nemenyi after Friedman, Dunn after Kruskal-Wallis) {total("correct", "sig_to_ns")} cells lose and {total("correct", "ns_to_sig")} gain significance
 ({total("correct", "sig_to_ns", "lund2013")} and {total("correct", "ns_to_sig", "lund2013")} on Lund2013, {total("correct", "sig_to_ns", "hfc")} and {total("correct", "ns_to_sig", "hfc")} on HFC, of
 {total("correct", "cells"):,}); {total("correct", "reversed")} reverse direction. With the article's Friedman post-hoc test the counts are {total("printed", "sig_to_ns")} and {total("printed", "ns_to_sig")}.</p>
