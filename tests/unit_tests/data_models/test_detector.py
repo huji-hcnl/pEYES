@@ -106,12 +106,18 @@ class TestBaseDetectorPipeline(unittest.TestCase):
         self.assertRaises(ValueError, det.detect, t, x, y, np.nan, _PIXEL_SIZE_CM)
 
     def test_blink_samples_are_labeled_blink_and_nanned_out(self):
-        det = IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
         t, x, y = _make_trial()
         x[10:20] = np.nan
         y[10:20] = np.nan
-        labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
-        self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[10:20]))
+        detectors = {
+            "ivt": IVTDetector, "ivvt": IVVTDetector, "idt": IDTDetector, "idvt": IDVTDetector,
+            "engbert": EngbertDetector,
+        }
+        for name, cls in detectors.items():
+            with self.subTest(detector=name):
+                det = cls(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+                labels, _ = det.detect(t, x.copy(), y.copy(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+                self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[10:20]))
 
     def test_metadata_does_not_leak_across_calls_on_a_reused_instance(self):
         # D-20: a detector instance reused across trials must not carry stale per-call metadata forward.
@@ -248,6 +254,36 @@ class TestIDTDetector(unittest.TestCase):
             ValueError, IDTDetector, missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
             dispersion_threshold=0,
         )
+
+    @staticmethod
+    def _idt() -> IDTDetector:
+        return IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7)
+
+    def test_blink_inside_fixation_stays_blink(self):
+        """ Guards D-30: a blink in the middle of a fixation window is not relabeled as fixation. """
+        t, x, y = _make_trial(fixation_samples=150, num_saccades=0)
+        x[60:70] = np.nan
+        y[60:70] = np.nan
+        labels, _ = self._idt().detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[60:70]))
+
+    def test_blink_at_recording_start_stays_blink(self):
+        """ Guards D-30: a blink at the start (all-NaN windows) is not relabeled as saccade or fixation. """
+        t, x, y = _make_trial(fixation_samples=150, num_saccades=0)
+        x[:40] = np.nan
+        y[:40] = np.nan
+        labels, _ = self._idt().detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[:40]))
+
+    def test_blink_in_unreached_tail_stays_blink(self):
+        """ Guards D-30: a blink in the tail written by the trailing-samples rule stays a blink. """
+        t, x, y = _make_trial(fixation_samples=150, num_saccades=0)
+        n = len(t)
+        x[n - 20:] += _deg_to_px(10.0)
+        x[n - 15:] = np.nan
+        y[n - 15:] = np.nan
+        labels, _ = self._idt().detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[n - 15:]))
 
     def test_trailing_samples_are_labeled(self):
         """ Guards D-10: samples left over when the window loop runs out of room are classified, not left UNDEFINED. """

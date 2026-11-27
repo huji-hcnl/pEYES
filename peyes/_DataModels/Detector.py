@@ -513,6 +513,9 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             pixel_size_cm: float,
     ) -> np.ndarray:
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
+        # line_dispersion ignores NaN, so windows grow across blinks and the writes below would relabel blink
+        # samples; they are restored after the loop (which never reads `labels`)
+        is_blink = labels == EventLabelEnum.BLINK
         ws = self._calculate_window_size_samples(t)
         px_threshold = self._get_global_threshold(self.dispersion_threshold_deg, "px", viewer_distance_cm,
                                                   pixel_size_cm)
@@ -544,6 +547,7 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
                 labels[start_idx:len(t)] = EventLabelEnum.FIXATION
             else:
                 labels[start_idx:len(t)] = EventLabelEnum.SACCADE
+        labels[is_blink] = EventLabelEnum.BLINK
         self._metadata.update({
             f"{self.__DISPERSION_THRESHOLD_STR}_deg": self.dispersion_threshold_deg,
             f"{self.__DISPERSION_THRESHOLD_STR}_px": px_threshold,
