@@ -8,33 +8,29 @@ from peyes._DataModels.Event import BaseEvent
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType
 
 
-# common eye-tracker sampling rates (Hz); an estimate within 0.1% of one of them is taken to be that rate
-_NOMINAL_SAMPLING_RATES = np.array(
-    [30, 50, 60, 90, 100, 120, 125, 150, 200, 240, 250, 300, 500, 600, 1000, 1200, 1250, 2000], dtype=float
-)
-_NOMINAL_RATE_TOLERANCE = 1e-3
-
-
 def calculate_sampling_rate(ms: np.ndarray) -> float:
     """
-    Estimates the sampling rate of the given timestamps in Hz: 1000 over the mean of the regular inter-sample
-    intervals (those within 0.5 to 1.5 times the median interval, which leaves out dropped samples and recording
-    gaps). An estimate within 0.1% of a common eye-tracker rate is snapped to it, absorbing clock drift and timestamp
-    quantization (Lund2013's 500 Hz recordings read 499.9 Hz otherwise); any other estimate is rounded to 0.1 Hz.
+    Estimates the sampling rate of the given timestamps in Hz (rows per second): 1000 over the mean of the regular
+    inter-sample intervals, rounded to 0.1 Hz. An interval is regular unless it is negative or at least 3 times the
+    75th percentile of the positive intervals, so recording gaps (3 or more typical intervals) do not bias the
+    estimate, while every level of timestamp quantization counts, including the zero intervals of timestamps coarser
+    than the sampling period (e.g. 2000 Hz with 1 ms timestamps). With the factor of 3 the estimate equals the plain
+    mean of the intervals on every 1 ms-quantized rate from 30 to 3000 Hz. A single dropped sample is not a gap and
+    is counted as a row, and duplicated rows read at their number of rows per second.
     :param ms: timestamps in milliseconds (floating-point, not integer)
+    :raises ValueError: if fewer than 2 timestamps are given or any is not finite
+    :raises RuntimeError: if the timestamps never increase
     """
     if len(ms) < 2:
         raise ValueError("timestamps must be of length at least 2")
+    if not np.all(np.isfinite(ms)):
+        raise ValueError("timestamps must be finite (no NaN or inf)")
     dt = np.diff(ms)
-    median_dt = np.median(dt)
-    regular = dt[(dt > 0.5 * median_dt) & (dt < 1.5 * median_dt)]
-    sr = cnst.MILLISECONDS_PER_SECOND / np.mean(regular) if len(regular) else np.nan
-    if not np.isfinite(sr):
-        raise RuntimeError(f"Sampling rate is not finite: {sr}")
-    nominal = _NOMINAL_SAMPLING_RATES[np.argmin(np.abs(_NOMINAL_SAMPLING_RATES - sr))]
-    if abs(nominal - sr) <= _NOMINAL_RATE_TOLERANCE * nominal:
-        return nominal
-    return round(sr, 1)
+    positive = dt[dt > 0]
+    if len(positive) == 0:
+        raise RuntimeError("Cannot estimate the sampling rate: the timestamps never increase")
+    regular = dt[(dt >= 0) & (dt < 3 * np.percentile(positive, 75))]
+    return round(cnst.MILLISECONDS_PER_SECOND / np.mean(regular), 1)
 
 
 def calculate_num_samples(
