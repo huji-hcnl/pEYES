@@ -180,11 +180,11 @@ def section_table2(lund: dict) -> str:
         rows.append("<tr>" + cells + "</tr>")
     group = ('<tr class="grp"><th colspan="4"></th><th class="c" colspan="6">% of samples by label</th>'
              '<th class="c" colspan="5">% of events by label</th><th colspan="2"></th></tr>')
-    headers = [th("Stimulus"), th("Ann.", "c"), th("Samples", "n"), th("Events", "n")] +         [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")] +         [th("Shipped vs v1.0 events, max diff", "c"), th("Printed Table 2 row")]
+    headers = [th("Stimulus"), th("Ann.", "c"), th("Samples", "n"), th("Events", "n")] +         [th(n, "n") for n in ("U/I", "FIX", "SAC", "PSO", "SP", "BLI", "FIX", "SAC", "PSO", "SP", "BLI")] +         [th("Published code vs v1.0 events, max diff", "c"), th("Printed Table 2 row")]
     return (
         '<h3>Raw annotation statistics<span class="ref">Table 2</span></h3>'
         '<p class="note">Regenerated from the raw annotations by the same code as <code>label_distribution.ipynb</code>, once '
-        'with the shipped event constructor and once with the v1.0 one (C-1). No detector is involved, and C-1 only '
+        'with the event constructor of the published code and once with the v1.0 one (C-1). No detector is involved, and C-1 only '
         'changes derived velocity values, so both must agree exactly. They do (next to last column). Cells in bold orange are '
         'regenerated values that fall outside the printed one-decimal rounding.</p>'
         + table(headers, rows, group_row=group)
@@ -221,10 +221,10 @@ def section_table3(lund: dict) -> str:
         'threshold. Only the velocity cells depend on an implementation detail that C-1 changes (the wrong '
         'angular-velocity transform in <code>Event.velocities()</code>); every other cell is identical before and '
         'after. Percentage-point change and Cohen\'s h between the two rates are shown.</p>'
-        + table([th("Event"), th("Criterion"), th("Printed", "n"), th("Re-run, shipped", "n"), th("v1.0 (C-1)", "n"),
+        + table([th("Event"), th("Criterion"), th("Printed", "n"), th("Published code", "n"), th("v1.0 (C-1)", "n"),
                  th("Change, pp", "n"), th("Cohen's h", "n")], rows)
         + '<h4 class="sub">Percentages quoted in the Methods text next to Table 3</h4>'
-        + table([th("Statement"), th("Shipped", "n"), th("v1.0 (C-1)", "n"), th("", "c")], stmts)
+        + table([th("Statement"), th("Published code", "n"), th("v1.0 (C-1)", "n"), th("", "c")], stmts)
     )
 
 
@@ -375,7 +375,7 @@ def _runs_text(counter: Counter) -> str:
     return ", ".join(DETECTOR_NAMES[d] for d in DETECTOR_ORDER if counter.get(d))
 
 
-def provenance_texts(printed_all_mn_events: Optional[float]) -> Dict[str, str]:
+def provenance_texts(printed_all_mn_events: Optional[float], fig6_dots: Optional[dict] = None) -> Dict[str, str]:
     """ HTML for the "Printed article versus released code" items whose cause the repository's history shows: Table 1's I-DT blink mark, the
     Table 2 "All / MN" count, Table 4 and Fig. 6. Read at build time from the authors' committed notebook runs (published_provenance, git history)
     and from the frozen re-runs of those two code states (provenance_results.json); an item whose source is missing is left without a cause. """
@@ -393,8 +393,8 @@ def provenance_texts(printed_all_mn_events: Optional[float]) -> Dict[str, str]:
         out["table1_li"] = (
             f'<li><b>Table 1: the blink mark of I-DT.</b> In the article\'s code I-DT relabeled blink samples: of the {b["blink_samples"]:,} blink samples '
             f'({b["blink_events"]} events) on the 20 image recordings, {idt["still_blink"]} stayed blinks (one event, at the end of a trial), '
-            f'{idt["fixation"]:,} became fixation and {idt["saccade"]} saccade, so the mark rested on one event. v1.0 keeps the blink labels (D-30), '
-            'so the mark is now true.</li>')
+            f'{idt["fixation"]:,} became fixation and {idt["saccade"]} saccade, so the mark was true but rested on one event. v1.0 keeps the blink labels (D-30), '
+            f'so the same mark is now backed by {b["blink_events"]} events.</li>')
     origin = prov.table4_origin()
     if origin:
         early, late = origin["early only"], origin["late only"]
@@ -424,9 +424,17 @@ def provenance_texts(printed_all_mn_events: Optional[float]) -> Dict[str, str]:
             f"rest of the article. The figure's notebook output has pooled saccade d' medians (onset / offset) of RA {pair_text(then['RA'])} and MN {pair_text(then['MN'])}; "
             f"the output of the final code is RA {pair_text(now['RA'])} and MN {pair_text(now['MN'])}, which is what the article's own Fig. 5 and Appendix L3 show. "
             f"Re-running the earlier state (REMoDNaV's minimum saccade duration unfixed, the 500 Hz recordings read as 500.0 Hz) gives RA {pair_text(rerun['RA'])} and "
-            f"MN {pair_text(rerun['MN'])}, within {math.ceil(gap * 100) / 100:.2f} of the notebook output. {commits}.</li>")
+            f"MN {pair_text(rerun['MN'])}, within {math.ceil(gap * 100) / 100:.2f} of the notebook output.{prov.fig6_nh_dots_text(fig6_dots) if fig6_dots else ''} {commits}.</li>")
     return out
 
+
+
+def published_fig6_dots() -> Optional[dict]:
+    """ The median dots of the published Fig. 6 (read off the figure's crop, comparison_published_crops); None if the crop is not there. """
+    from analysis._phase_e.article_reproduction import comparison_published_crops as crops
+    from analysis._phase_e.article_reproduction.lund2013_helpers import FROZEN_P0_DIR
+    path = os.path.join(os.environ.get("PEYES_PUBLISHED_CROPS") or os.path.join(os.path.dirname(FROZEN_P0_DIR), "published_crops"), "fig6.png")
+    return crops.read_fig6_medians(path) if os.path.exists(path) else None
 
 
 def section_reproduction(bundles: Dict[str, dict]) -> str:
@@ -521,13 +529,13 @@ def section_reproduction(bundles: Dict[str, dict]) -> str:
     by_det_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det.most_common())
     by_det28 = Counter(c["measure"].split()[0] for c in t28_bad)
     by_det28_text = ", ".join(f"{DETECTOR_NAMES.get(d, d)} {n}" for d, n in by_det28.most_common())
-    cause = provenance_texts(all_mn["mismatched_cells"]["events"]["printed"] if "events" in all_mn["mismatched_cells"] else None)
+    cause = provenance_texts(all_mn["mismatched_cells"]["events"]["printed"] if "events" in all_mn["mismatched_cells"] else None, published_fig6_dots())
     table1_li, table2_cause, table4_cause, fig6_li = (cause[k] for k in ("table1_li", "table2_cause", "table4_cause", "fig6_li"))
 
     return f"""
 <section id="repro"><h2>Does the published arm reproduce the article?</h2>
-<p class="lede">A before/after comparison is only as good as its "before". The published arm is the article's code (tag v0.2.2 with D-10, the one
-fix that changed labels in I-DT and I-DVT before v1.0, undone), read from frozen caches that were run in the floor-pinned dependency set and verified against
+<p class="lede">A before/after comparison is only as good as its "before". The published arm is the article's code (v0.2.2's code, that is the pre-v1.0 main line without D-10, the one
+fix that changed labels in I-DT and I-DVT before v1.0 and landed after the tag), read from frozen caches that were run in the floor-pinned dependency set and verified against
 a fresh re-run. It is checked against two references:
 the value printed in the article (to its printed precision) and the exact output the authors committed in their own notebooks.</p>
 <dl class="facts">
@@ -620,7 +628,9 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
                 + ("; in every one the same two detectors stay first and second and only their order reverses." if kept else "."))
 
     lund_ranking, hfc_ranking = ranking_text("lund2013"), ranking_text("hfc")
-    max_p = max(res["p"] for r in comparable for res in r["arms"].values())
+    max_p, worst_row, worst_arm = max(((res["p"], r, arm) for r in comparable for arm, res in r["arms"].items()), key=lambda t: t[0])
+    worst_where = (f'{DATASET_LABEL[worst_row["dataset"]]}, {esc(worst_row["item"])}, {esc(worst_row["measure"])}, GT {worst_row["gt"]}, '
+                   f'{"published code" if worst_arm == "pub" else "v1.0"}')
     cats = Counter(r["arms"]["pub"]["category"] for r in comparable)
     cells = [c for c in lund["alignment_cells"] + hfc["alignment_cells"]
              if c.get("change") and c["detector"] not in ("RA", "MN")]
@@ -638,6 +648,9 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     biggest_q = max((r for r in comparable if r["test"] != "Wilcoxon signed-rank"),
                     key=lambda r: abs(r["arms"]["new"]["stat"] - r["arms"]["pub"]["stat"]))
     dq = biggest_q["arms"]["new"]["stat"] - biggest_q["arms"]["pub"]["stat"]
+    biggest_w = max((r for r in comparable if r["test"] == "Wilcoxon signed-rank"),
+                    key=lambda r: abs(r["arms"]["new"]["stat"] - r["arms"]["pub"]["stat"]))
+    dw = biggest_w["arms"]["new"]["stat"] - biggest_w["arms"]["pub"]["stat"]
     biggest_eff = max(comparable, key=lambda r: abs(r["arms"]["new"]["effect"] - r["arms"]["pub"]["effect"]))
     deff = biggest_eff["arms"]["new"]["effect"] - biggest_eff["arms"]["pub"]["effect"]
     moved3 = [c for c in lund["table3"]["published_cells"] if abs(c["delta_pp"]) > 0.005]
@@ -653,6 +666,7 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     nh_amp_pub, nh_amp_new = float(np.median(nh_amp["pub"]["amplitude"])), float(np.median(nh_amp["new"]["amplitude"]))
     nh_counts = {e: f1[e]["detectors"]["nh"]["change"]["n_change_pct"] for e in ("fixation", "saccade")}
     eng_sac = f1["saccade"]["detectors"]["engbert"]["change"]["n_change_pct"]
+    idt_fix = f1["fixation"]["detectors"]["idt"]
     n_lund = sum(1 for r in comparable if r["dataset"] == "lund2013")
     n_hfc = n_tests - n_lund
 
@@ -661,10 +675,12 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     verdict = ("No omnibus test changed significance, effect-size category or direction." if none_changed else
                f"{len(flips)} significance flips, {len(shifts)} category shifts and {len(signs)} direction changes across {n_tests} omnibus tests.")
     cat_text = ", ".join(f"{n} {c}" for c, n in sorted(cats.items(), key=lambda kv: -CATEGORY_RANK[kv[0]]))
+    blink_results = (prov.rerun_results() or {}).get("blinks")
+    idt_blink_events = blink_results["blink_events"] if blink_results else "several"
     fixmap = [
         ("I-VT", "D-29", "Velocity thresholds were converted from deg/s to px/s with the nonlinear spatial-extent transform, so the 45 deg/s threshold ended about 5.5% too high at Lund2013 geometry.", "all I-VT rows"),
         ("I-VVT", "D-29", "Same conversion error in both the saccade (45) and smooth-pursuit (26) thresholds.", "all I-VVT rows"),
-        ("I-DT", "D-10 (shipped earlier), D-30", "Trailing samples of a trial were left unlabeled (D-10, already in the release before v1.0; the published arm undoes it to match the article). The window loop also relabeled every blink sample as fixation or saccade, so I-DT could not output blinks (D-30): v1.0 keeps the blink labels.", "I-DT and I-DVT rows; Table 1's BLI mark for I-DT, now true; I-DT's Fig. 2 agreement rises"),
+        ("I-DT", "D-10, D-30", "Trailing samples of a trial were left unlabeled (D-10, which landed on the main line after tag v0.2.2, so the published arm, v0.2.2's code, does not have it). The window loop also relabeled every blink sample as fixation or saccade, so I-DT could not output blinks (D-30): v1.0 keeps the blink labels.", f"I-DT and I-DVT rows; Table 1's BLI mark for I-DT, now backed by {idt_blink_events} events instead of one; I-DT's Fig. 2 agreement rises"),
         ("I-DVT", "D-11, D-29 (+ D-10)", "Smooth-pursuit catch-all also swallowed NaN-velocity samples (D-11); its I-VT half uses the fixed threshold (D-29).", "all I-DVT rows"),
         ("Engbert", "D-16", "Axial velocity estimator deviated from Engbert and Kliegl's formula (different span and normaliser).", "all Engbert rows"),
         ("NH", "D-2, D-5, D-6, D-7, D-8", "Peak-threshold seeding used argmin instead of argmax (D-2); saccade and PSO spans overwrote blink labels (D-5); plus low-rate window, empty-slice and unbounded onset-search fixes (D-6, D-7, D-8).", "all NH rows"),
@@ -677,8 +693,8 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
                       f"shift by less than {max(0.01, round(same_counts_shift + 0.005, 2)):.2f} SD)") if same_counts else "no detector keeps identical event counts"
     moved3_text = "; ".join(
         f'{c["event"]} {c["criterion"].replace("_", " ")} coverage {fnum(c["shipped"], 2)}% {arrow()} {fnum(c["corrected"], 2)}%' for c in moved3)
-    ctx_a = (f"Every omnibus p-value in every arm is below {max_p:.1e}." if max_p < 0.001 else
-             f"The largest omnibus p-value in any arm is {max_p:.3g}.")
+    ctx_a = (f"Every omnibus p-value in every arm is below 0.001; the largest is {max_p:.2e} ({worst_where})." if max_p < 0.001 else
+             f"The largest omnibus p-value in any arm is {max_p:.3g} ({worst_where}).")
 
     # post-hoc facts
     total_friedman = sum(claim[ds]["n"] for ds in rp.DATASETS)
@@ -701,8 +717,7 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     n_flip = rp.flip_total(facts, "correct", "sig_to_ns") + rp.flip_total(facts, "correct", "ns_to_sig")
     n_cells = rp.flip_total(facts, "correct", "cells")
     n_flip_printed = rp.flip_total(facts, "printed", "sig_to_ns") + rp.flip_total(facts, "printed", "ns_to_sig")
-    clear_where = "all Dunn cells on temporal alignment" if facts["clear_all_dunn"] else "spread over several tests"
-    clear_who = " that involve Engbert or NH" if facts["clear_engbert_or_nh"] else ""
+    clear_what = rp.clear_flip_description(facts)
     near_c, total_c = facts["borderline"]["block"]
     n_reversed = rp.flip_total(facts, "correct", "reversed")
     reversals = "none reverses direction" if n_reversed == 0 else f"{n_reversed} reverse direction"
@@ -744,8 +759,9 @@ the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a
 
 <h3>Headline findings</h3>
 <ul class="findings">
-<li><b>Omnibus statistics move, conclusions do not.</b> The largest change in a test statistic is {esc(biggest_q["item"])}, {esc(biggest_q["measure"])}, GT {biggest_q["gt"]}:
-{fnum(biggest_q["arms"]["pub"]["stat"], 1)} {arrow()} {fnum(biggest_q["arms"]["new"]["stat"], 1)} ({fnum(dq, 1, True)}); the largest change in an effect size is {fnum(deff, 3, True)}
+<li><b>Omnibus statistics move, conclusions do not.</b> The largest change in a Friedman or Kruskal-Wallis statistic is {esc(biggest_q["item"])}, {esc(biggest_q["measure"])}, GT {biggest_q["gt"]}:
+{fnum(biggest_q["arms"]["pub"]["stat"], 1)} {arrow()} {fnum(biggest_q["arms"]["new"]["stat"], 1)} ({fnum(dq, 1, True)}); in a Wilcoxon statistic it is {esc(biggest_w["item"])}, {esc(biggest_w["measure"])}, GT {biggest_w["gt"]}:
+{fnum(biggest_w["arms"]["pub"]["stat"], 1)} {arrow()} {fnum(biggest_w["arms"]["new"]["stat"], 1)} ({fnum(dw, 1, True)}); the largest change in an effect size is {fnum(deff, 3, True)}
 ({DATASET_LABEL[biggest_eff["dataset"]]}, {esc(biggest_eff["measure"])}, GT {biggest_eff["gt"]}, {EFFECT_LABEL[biggest_eff["arms"]["pub"]["effect_kind"]]}).</li>
 <li><b>The article's post-hoc test after every Friedman test was the wrong one.</b> The released code calls the independent-groups <code>posthoc_nemenyi</code> (a Kruskal-Wallis post-hoc), not the block-aware
 <code>posthoc_nemenyi_friedman</code> that the text describes as Tukey's HSD; the code path reproduces {vt["markers"]} of {vt["cells"]} printed markers, the block-aware test {vt["block_markers"]} of {vt["friedman_cells"]},
@@ -761,15 +777,16 @@ Friedman tests after the fixes and {held("block", "pub")} before{"; " + claim_ex
 <li><b>Pairwise post-hoc cells between the arms.</b> With the correct post-hoc tests (block-aware Nemenyi after Friedman, Dunn after Kruskal-Wallis), {rp.flip_total(facts, "correct", "sig_to_ns")} of {n_cells:,} cells lose and {rp.flip_total(facts, "correct", "ns_to_sig")} gain significance
 ({rp.flip_total(facts, "correct", "sig_to_ns", "lund2013")} and {rp.flip_total(facts, "correct", "ns_to_sig", "lund2013")} on Lund2013, {rp.flip_total(facts, "correct", "sig_to_ns", "hfc")} and {rp.flip_total(facts, "correct", "ns_to_sig", "hfc")} on HFC);
 {reversals}. With the article's Friedman post-hoc test the total is {n_flip_printed}. Of the {total_c} Friedman flips with the correct test, {near_c} are borderline (both p-values between 0.01 and 0.10);
-the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other) are {clear_where}{clear_who}.</li>
+the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other) are {clear_what}.</li>
 <li><b>Event matching (Table 4, Table 28).</b> {len(meaningful_cells)} of {len(cells)} detector cells reach Cohen's "small" or larger, {len(hit_h_reached)} of them on hit rate. The largest raw change is
 {DETECTOR_NAMES[biggest_hit["detector"]]}, {biggest_hit["event"]} {biggest_hit["channel"]}, GT {biggest_hit["gt"]} ({DATASET_LABEL[biggest_hit["dataset"]]}): hit rate {fnum(dhit, 1, True)} pp. NH's hit rate moves by
 {hit_range("lund2013", "nh")} on Lund2013 and {hit_range("hfc", "nh")} on HFC, and Engbert's RTO by up to {fnum(max(eng_rto), 2)} samples.</li>
 <li><b>Table 3 and C-1.</b> {len(moved3)} velocity cells move: {moved3_text}. {"All are negligible by Cohen's h, but" if all_negligible3 else "Some are beyond negligible by Cohen's h, and"} two sentences in the Methods text
 would no longer be true as written: "most (over 75%) [saccades] have a minimum velocity below" 45 deg/s becomes {fnum(s75["corrected"], 1)}%, and "28% of fixations exceed" it becomes {fnum(s28["corrected"], 1)}%.</li>
 <li><b>Fig. 1.</b> Detector event counts and amplitude distributions shift (NH saccades: median amplitude {fnum(nh_amp_pub, 2)} {arrow()} {fnum(nh_amp_new, 2)} deg; event counts {fnum(nh_counts["fixation"], 1, True)}% for NH fixations,
-{fnum(nh_counts["saccade"], 1, True)}% for NH saccades, {fnum(eng_sac, 1, True)}% for Engbert saccades); {fig1_unchanged}.</li>
-<li><b>Untouched by the fixes.</b> Table 2 (raw annotations, identical with either event constructor) and the HFC annotation statistics. I-DT differs between the arms through D-10 (shipped before v1.0) and D-30 (blink labels kept); neither can reach these two.</li>
+{fnum(nh_counts["saccade"], 1, True)}% for NH saccades, {fnum(eng_sac, 1, True)}% for Engbert saccades, {fnum(idt_fix["change"]["n_change_pct"], 1, True)}% for I-DT fixations,
+{idt_fix["pub"]["n"]} {arrow()} {idt_fix["new"]["n"]}, because v1.0 keeps the blink labels, D-30); {fig1_unchanged}.</li>
+<li><b>Untouched by the fixes.</b> Table 2 (raw annotations, identical with either event constructor) and the HFC annotation statistics. I-DT differs between the arms through D-10 (trailing samples labeled, which landed after v0.2.2) and D-30 (blink labels kept); neither can reach these two.</li>
 </ul>
 
 <h3>Effect sizes before and after, all omnibus tests</h3>
@@ -854,7 +871,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
     method = """
 <section id="method"><h2>How this was computed</h2>
 <dl class="defs">
-<dt>Two arms</dt><dd><b>Published</b>: the article's code, tag v0.2.2 with D-10 undone (verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), read from frozen caches, so the arm reproduces what the article ran (see the reproduction section). <b>v1.0</b>: the released package, plain <code>peyes.create_detector</code> and <code>create_events</code> at the article's hyperparameters, so also with the corrected event velocities (C-1) wherever they can matter.</dd>
+<dt>Two arms</dt><dd><b>Published</b>: the article's code, which is v0.2.2's, that is the pre-v1.0 main line without D-10 (D-10 landed after the tag, on 2026-09-16; the arm was built with it undone, verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), read from frozen caches, so the arm reproduces what the article ran (see the reproduction section). <b>v1.0</b>: the released package, plain <code>peyes.create_detector</code> and <code>create_events</code> at the article's hyperparameters, so also with the corrected event velocities (C-1) wherever they can matter.</dd>
 <dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH stops with a clear error under current scipy on 3 of the 20 image recordings (#35).</dd>
 <dt>Omnibus statistics</dt><dd>The article's own <code>analysis/statistics/</code> functions and notebook cells, unchanged: Friedman (7 detectors, recordings as blocks), Kruskal-Wallis on time differences truncated to 20 samples, one-sided Wilcoxon with the Pratt zero method. Nothing was re-implemented except the effect sizes, which are computed from the same matrices.</dd>
 <dt>Pairwise post-hoc tests</dt><dd>The correct tests are primary: the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>, detectors ranked within each recording) after each Friedman test, run through the article's own <code>_statistical_analysis</code> with only the post-hoc call swapped (<code>posthoc_corrected.py</code>), and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (the article's own, correct as it stands). The article's procedure, <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists (independent groups), is kept for comparison; it reproduces every printed marker. All p-values are scikit-posthocs'; my own code only cross-checks them, supplies the pooled ranks that define direction under the article's test, and adds Friedman's tie correction as a sensitivity check.</dd>
@@ -879,7 +896,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
 <p>{esc(DESCRIPTION)}</p>
 <div class="meta"><span>{datetime.date.today().isoformat()}</span><span>peyes {esc(commit)}</span><span>Lund2013-image and HFC-image</span><span>7 detectors, 2 arms</span></div></header>"""
 
-    return (f"<title>{esc(TITLE)}</title>{FONTS_LINK}<style>{CSS}</style>"
+    return (f'<title>{esc(TITLE)}</title><meta name="viewport" content="width=device-width, initial-scale=1">{FONTS_LINK}<style>{CSS}</style>'
             f'<div class="shell">{nav}<main>{header}{section_summary(bundles, results, commit)}{rp.section_posthoc(results, facts)}'
             f'{lund_sections}{hfc_sections}{section_reproduction(bundles)}{method}'
             f'<footer>Generated by analysis/_phase_e/article_reproduction/build_report.py from the two report bundles.</footer></main></div>')
