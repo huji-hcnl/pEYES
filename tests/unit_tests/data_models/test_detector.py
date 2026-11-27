@@ -1,5 +1,6 @@
 import unittest
 import warnings
+from typing import Tuple
 from unittest import mock
 
 import numpy as np
@@ -23,7 +24,7 @@ def _velocity_threshold_to_px(threshold_deg: float) -> float:
     return threshold_deg / pixels_to_visual_angle(1, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM, False)
 
 
-def _make_constant_velocity_trial(velocity_px_per_s: float, n: int = 30):
+def _make_constant_velocity_trial(velocity_px_per_s: float, n: int = 30) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """ Every interior sample moves at exactly `velocity_px_per_s` (500Hz), so _detect_impl labels them uniformly. """
     t = np.arange(n) * _DT_MS
     x = 500.0 + velocity_px_per_s * (_DT_MS / 1000.0) * np.arange(n)
@@ -171,7 +172,6 @@ class TestIVTDetector(unittest.TestCase):
             ValueError, IVTDetector, missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
             saccade_velocity_threshold=0,
         )
-
 
     def test_saccade_threshold_is_converted_linearly(self):
         """ Guards D-29: the deg/s threshold becomes px/s via the linear per-pixel constant (and metadata says so). """
@@ -361,7 +361,7 @@ class TestEngbertDetector(unittest.TestCase):
         for n in range(2, len(arr) - 2):
             expected = sr / 6.0 * (arr[n + 2] + arr[n + 1] - arr[n - 1] - arr[n - 2])
             self.assertAlmostEqual(expected, velocities[n])
-        # the reference special-cases indices 2 and -2 with a cruder formula, so only [3, n-3) is comparable
+        # the reference special-cases indices 2 and -2 with a cruder formula, so only [3, n-2) is comparable
         reference = np.zeros_like(arr)
         reference[3:-2] = (sr / 6.0) * (arr[5:] + arr[4:-1] - arr[2:-3] - arr[1:-4])
         np.testing.assert_allclose(velocities[3:-2], reference[3:-2], rtol=1e-12)
@@ -416,6 +416,8 @@ class TestNHDetector(unittest.TestCase):
         self.assertEqual(len(labels), len(t))
         self.assertIn(EventLabelEnum.FIXATION, labels)
         self.assertIn(EventLabelEnum.SACCADE, labels)
+        self.assertTrue(all(l == EventLabelEnum.SACCADE for l in labels[201:205]))
+        self.assertGreater(np.mean([l == EventLabelEnum.FIXATION for l in labels]), 0.8)
         self.assertIn("sampling_rate", metadata)
 
 
@@ -428,26 +430,28 @@ class TestNHDetectorSeedAndWindow(unittest.TestCase):
         rng = np.random.default_rng(0)
         v = rng.uniform(5.0, 20.0, size=400)
         v[200] = 149.0  # above the 125 seed option, below 150
+        v[100] = 110.0  # above the 100 and 75 seed options, below 125, so the mask tells 125 from 100
         with mock.patch("peyes._DataModels.Detector.get_chunk_indices", wraps=get_chunk_indices) as spy:
             det._calculate_saccade_thresholds(v)
         first_below_seed = spy.call_args_list[0].args[0]
         np.testing.assert_array_equal(first_below_seed, v <= 125)
 
-    def test_filter_window_is_odd_and_covers_the_duration(self):
-        """ Guards D-6: an even sample count from filter_duration_ms is rounded up to the next odd window. """
+    def test_filter_window_is_odd(self):
+        """ Guards D-6: an even sample count from filter_duration_ms is rounded up to odd; an odd one is kept. """
         from scipy.signal import savgol_filter
         rng = np.random.default_rng(3)
         x, y = np.cumsum(rng.normal(0, 1, 200)) + 500, np.cumsum(rng.normal(0, 1, 200)) + 500
-        for sr in (500.0, 300.0, 200.0):
+        deg_per_px = pixels_to_visual_angle(1, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM, False)
+        for sr, expected_ws in ((500.0, 11), (300.0, 7), (200.0, 5), (250.0, 5)):
             det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
             det._sr = sr
-            even_ws = det._calc_num_samples(det.filter_duration_ms, sr)
-            self.assertEqual(0, even_ws % 2, f"test assumption: even window at {sr}Hz")
-            v, _ = det._velocities_and_accelerations(x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
-            deg_per_px = pixels_to_visual_angle(1, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM, False)
-            dx = savgol_filter(x, even_ws + 1, det.filter_polyorder, deriv=1, delta=1 / sr)
-            dy = savgol_filter(y, even_ws + 1, det.filter_polyorder, deriv=1, delta=1 / sr)
-            np.testing.assert_allclose(v, np.sqrt(dx ** 2 + dy ** 2) * deg_per_px, rtol=1e-10)
+            raw_ws = det._calc_num_samples(det.filter_duration_ms, sr)
+            self.assertIn(raw_ws, (expected_ws, expected_ws - 1), f"test assumption at {sr}Hz")
+            v, a = det._velocities_and_accelerations(x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+            for deriv, got in ((1, v), (2, a)):
+                dx = savgol_filter(x, expected_ws, det.filter_polyorder, deriv=deriv, delta=1 / sr)
+                dy = savgol_filter(y, expected_ws, det.filter_polyorder, deriv=deriv, delta=1 / sr)
+                np.testing.assert_allclose(got, np.sqrt(dx ** 2 + dy ** 2) * deg_per_px, rtol=1e-10)
 
 
 class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
@@ -490,15 +494,22 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         pso_info = self._nh()._detect_psos(self._pso_velocities(), {0: (10, 15, 20, 50.0), 1: (24, 26, 30, 50.0)})
         self.assertIn(0, pso_info)
 
-    def test_all_nan_window_is_not_a_high_pso(self):
-        """ Guards D-7: an all-NaN comparison window yields no high-PSO call and no warning. """
+    def test_partial_nan_window_still_detects_a_high_pso(self):
+        """ Guards D-7: a NaN inside a comparison window is ignored (plain max would make the call False). """
         v = self._pso_velocities()
-        v[21:30] = np.nan
+        v[22] = np.nan
+        pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0), 1: (24, 26, 30, 50.0)})
+        self.assertTrue(pso_info[0][2])
+
+    def test_all_nan_window_is_not_a_high_pso(self):
+        """ Guards D-7: an all-NaN comparison window gives a PSO that is not high, without any warning. """
+        v = self._pso_velocities()
+        v[21:24] = np.nan
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0), 1: (24, 26, 30, 50.0)})
-        if 0 in pso_info:
-            self.assertFalse(pso_info[0][2])
+            pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0), 1: (22, 22, 24, 50.0)})
+        self.assertIn(0, pso_info)
+        self.assertFalse(pso_info[0][2])
 
     def test_local_minimum_search_returns_none_when_exhausted(self):
         """ Guards D-8: a search that reaches the array edge without a minimum returns None, not the edge index. """
@@ -539,6 +550,8 @@ class TestREMoDNaVDetector(unittest.TestCase):
         self.assertEqual(len(labels), len(t))
         self.assertIn(EventLabelEnum.FIXATION, labels)
         self.assertIn(EventLabelEnum.SACCADE, labels)
+        self.assertTrue(all(l == EventLabelEnum.SACCADE for l in labels[201:205]))
+        self.assertGreater(np.mean([l == EventLabelEnum.FIXATION for l in labels]), 0.8)
 
 
 class TestREMoDNaVEventsToLabels(unittest.TestCase):
