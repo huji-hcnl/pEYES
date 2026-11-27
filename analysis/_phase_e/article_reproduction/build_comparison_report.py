@@ -1,6 +1,6 @@
 """
 Builds the mid-level comparison report: the six figures and four tables of the article's main text (Nir & Deouell, 2026), each
-as published (left, cropped from the article) and regenerated with the Phase E fixes merged, "pEYES v1.0" (right), with a mark for
+as published (left, cropped from the article) and regenerated with the released package, "pEYES v1.0" (right), with a mark for
 how much changed against the published value, and what changed and why. One self-contained page.
 
 Inputs (all produced earlier, none recomputed here):
@@ -29,8 +29,8 @@ from analysis._phase_e.article_reproduction.lund2013_helpers import PROCESSED_DA
 from analysis._phase_e.article_reproduction.report_style import CSS, FONTS_LINK, chip, esc, table, th
 
 TITLE = "Article vs pEYES v1.0"
-DESCRIPTION = ("The six figures and four tables of Nir and Deouell (2026) as published and regenerated with the Phase E fixes merged "
-               "(pEYES v1.0), with what changed.")
+DESCRIPTION = ("The six figures and four tables of Nir and Deouell (2026) as published and regenerated with pEYES v1.0, "
+               "with what changed.")
 AUDIT_URL = ci.AUDIT_URL
 IMAGE_WIDTH = 1700
 
@@ -165,7 +165,7 @@ def item_section(item: ci.Item, figures_dir: str, published_dir: str) -> str:
                  f'<div class="plate">{zoom_img(os.path.join(published_dir, f"{key}.png"), f"{short(item)} as published in the article")}</div></div>')
     body = item.right_html if item.right_html is not None else (
         f'<div class="plate">{zoom_img(os.path.join(figures_dir, "new", f"{key}.png"), f"{short(item)} regenerated with pEYES v1.0")}</div>')
-    regenerated = f'<div class="pane new"><div class="cap">pEYES v1.0<small>all Phase E fixes</small></div>{body}</div>'
+    regenerated = f'<div class="pane new"><div class="cap">pEYES v1.0<small>the released package</small></div>{body}</div>'
     read = ""
     if item.changed:
         read = (f'<div class="read"><div><h4>What changed</h4><p>{item.changed}</p></div>'
@@ -197,7 +197,7 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
         ("Human raters", 2, "RA and MN"),
     ], "about")
     terms = ('<dl class="defs terms"><dt>Published</dt><dd>a figure, table or value as it appears in the article</dd>'
-             '<dt>v1.0</dt><dd>every Phase E fix merged (the audit\'s "corrected" arm)</dd></dl>')
+             '<dt>v1.0</dt><dd>the released pEYES v1.0 package, run as a user would run it (<code>create_detector</code>, <code>create_events</code>)</dd></dl>')
     measures = ('<dl class="defs terms"><dt>Relative change</dt><dd>counts (Table 2), event counts, medians of durations and amplitudes (Fig. 1), '
                 'agreement (Fig. 2), d&prime; (Fig. 4 to 6)</dd>'
                 '<dt>Percentage points</dt><dd>hit rates (Table 4), coverage (Table 3)</dd>'
@@ -207,7 +207,7 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
     marks = "".join(f"<dt>{chip(mark, kind)}</dt><dd>{text}</dd>" for mark, kind, text in MARKS)
     return ('<section id="about"><h2>About this report</h2>'
             '<p class="lede">Each figure and table of the main article (appendices excluded) is shown as published (left) '
-            'and regenerated with the updated pEYES v1.0 (right). For a comprehensive and detailed audit of the differences, including the appendices, see the '
+            'and regenerated with pEYES v1.0 (right). For a comprehensive and detailed audit of the differences, including the appendices, see the '
             f'<a href="{AUDIT_URL}" target="_blank" rel="noopener">pEYES Result Audit</a>.</p>'
             f'{scope}{terms}<h3>How each item is marked</h3>'
             '<p class="note">The mark is the largest percent change the item shows between the published value and v1.0, measured on what the item shows '
@@ -273,7 +273,7 @@ Table 1 is read from the detector classes (threshold type) and from the events e
 median dots (<code>read_fig6_medians</code>: the d&prime; scale from the figure's gridlines, each dot the centre of its color's blob). Fig. 1 to 5 print none of the numbers behind them, so their published value is the
 one the article's released code produces (the audit's "published" arm), which the audit compares with the statistics and tables the article prints; the differences it finds are listed there. The statistical tests are the audit's:
 the article's analysis recomputed with and without the fixes, compared for significance, direction and effect-size band.</dd>
-<dt>Environment</dt><dd>The pipelines ran under the floor-pinned dependencies (numpy 1.26.4, pandas 2.2.3, scipy 1.11.4), because NH still crashes under current scipy (#35); the figures and this page were built
+<dt>Environment</dt><dd>The pipelines ran under the floor-pinned dependencies (numpy 1.26.4, pandas 2.2.3, scipy 1.11.4), because NH stops with a clear error under current scipy on 3 of the 20 recordings (#35); the figures and this page were built
 under the shared environment with plotly 7.0.0. Code state: <code>{esc(commit)}</code>.</dd>
 <dt>Not reproduced</dt><dd>The appendices, the HFC dataset, the MN versions of the figures, and the post-hoc tables behind the text's claims about significantly distinct detector subsets, which the audit
 re-examines (A-17).</dd>
