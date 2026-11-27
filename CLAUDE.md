@@ -6,17 +6,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 pEYES is a Python package for quantitatively comparing eye-tracking event-detection (fixation/saccade/etc.)
 algorithms against human-annotated ground truth. See [README.md](README.md) for the full description and citation.
-Published on PyPI as `peyes`; source of truth for behavior is [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
-**v0.2.0 and v0.2.1 are verified to reproduce v0.1.0's exact article results**, bit-for-bit, on the real
-Lund2013/HFC datasets and pipeline the article used (see `docs/CODE_REVIEW.md` §13 in the main checkout for
-the audit, or `CHANGELOG.md` for the summary). HEAD also includes one additional fix past v0.2.2 (D-10,
-`IDTDetector`'s trailing-sample labeling) that does change a small number of raw sample labels on real data -
-not literally bit-for-bit like the releases above - but was checked against the full real Lund2013 dataset and
-both human raters and found to have no statistically or practically meaningful effect on any reported result
-(`docs/CODE_REVIEW.md`'s D-10 entry). Any change to `peyes/` or `analysis/` that could affect a
-computed value needs to be checked against that invariant specifically, not just against the test suite
-passing - the existing tests do not cover this on their own (see T-2, and `tests/regression_tests/` for the
-one narrower guard that does exist: dependency-version drift, not correctness).
+Published on PyPI as `peyes`; the article's behavior is described in [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
+**v1.0 deliberately changes article-facing values** (C-1, D-29, D-11, D-16, NH, REMoDNaV and, with D-30, I-DT's
+blinks; see `CHANGELOG.md`'s 1.0.0 section) without changing any conclusion of the article. The article's own numbers
+are reproduced bit-for-bit by v0.1.0 and v0.2.0 to v0.2.2 (`docs/CODE_REVIEW.md` §13 and §13b in the main checkout;
+the tag v0.2.2 predates D-10). From this tree the published arm is reproduced by the frozen caches under
+`PEYES_ANALYSIS_BASE_DIR`, the P0 commit `5905a8c` and `analysis/_phase_e/article_reproduction/published_detectors.py`
+(I-DT/I-DVT with D-10 undone). v1.0 equals the audited Phase E fixes plus D-30 exactly on all 133 recordings
+(63 Lund2013, 70 HFC): the parity gates of `analysis/_phase_e/port_parity` (dump, compare, compare_cache) pass, and
+the only labels that differ from the drop-in versions of those fixes are I-DT's blink samples (D-30). D-10 (I-DT's
+trailing samples, 250 and 127 samples of I-DT and I-DVT on Lund2013) is part of v1.0 and has no meaningful effect on
+its own. Any further change to `peyes/` or `analysis/` that could affect a computed value must be checked against
+the frozen v1.0 report bundles (`output/phase_e/v1_release/<dataset>/report_bundle.pkl` under the Phase E base
+directory; each holds the published and the v1.0 arm) and the parity dumps, not just against the test suite: the
+tests do not cover this on their own (see T-2), and `tests/regression_tests/` is the one narrower guard that exists
+(dependency-version drift, not correctness).
 
 ## Environment & commands
 
@@ -32,7 +36,9 @@ one narrower guard that does exist: dependency-version drift, not correctness).
 - Tests use the stdlib `unittest` framework (`unittest.TestCase`), not pytest.
 - Lint with `ruff check peyes tests` (configured in [pyproject.toml](pyproject.toml)); CI in
   [.github/workflows/ci.yml](.github/workflows/ci.yml) runs ruff plus the test suite on Python 3.12
-  (floor-pinned dependencies) and Python 3.14 (latest dependencies).
+  (floor-pinned dependencies) and Python 3.14 (latest dependencies), on pushes to `main`/`dev`, pull requests, nightly
+  and on manual dispatch; each test cell also writes a report-only coverage summary (no threshold) and uploads
+  `coverage.xml`.
 - `tests/regression_tests/` guards against dependency-version drift: it runs the real detect → match → metrics
   pipeline (several detector algorithms) on a small, real, checked-in Lund2013 slice and compares the result
   against a golden reference generated under floor-pinned dependencies. See its module docstrings
@@ -55,7 +61,9 @@ between two label/event sequences (e.g. detector output vs. human rater) → **m
 or matches.
 
 - `peyes/_DataModels/Detector.py` — `BaseDetector` (ABC) implements the shared `detect()` pipeline (blink detection
-  → NaN-out blink samples → algorithm-specific `_detect_impl` → merge/drop short chunks → parse labels). Each
+  → NaN-out blink samples → algorithm-specific `_detect_impl` → merge/drop short chunks → parse labels). `detect()` also calls a
+  per-detector `_check_sampling_rate` hook right after estimating the rate; `NHDetector` and `REMoDNaVDetector` use it to raise
+  `peyes.UnsupportedSamplingRateError` (`peyes/_utils/errors.py`, with `TrialEdgeNaNError`). Each
   algorithm (IVT, IVVT, IDT, IDVT, Engbert, NH, REMoDNaV, …) is a subclass implementing `_detect_impl` and
   `get_default_params`. `peyes/_base/create.py::create_detector` is a string-keyed factory over these subclasses —
   add a new algorithm there too when adding a detector class.
