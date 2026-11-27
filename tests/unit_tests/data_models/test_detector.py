@@ -8,12 +8,33 @@ from peyes._DataModels.EventLabelEnum import EventLabelEnum
 from peyes._DataModels.Detector import (
     IVTDetector, IVVTDetector, IDTDetector, IDVTDetector, EngbertDetector, NHDetector, REMoDNaVDetector,
 )
-from peyes._utils.pixel_utils import visual_angle_to_pixels
+from peyes._utils.pixel_utils import pixels_to_visual_angle, visual_angle_to_pixels
 
 _VIEWER_DISTANCE_CM = 60.0
 _PIXEL_SIZE_CM = 0.03
 _SAMPLING_RATE_HZ = 500.0
 _DT_MS = 1000.0 / _SAMPLING_RATE_HZ
+_REAL_VIEWER_DISTANCE_CM = 67.0
+_REAL_PIXEL_SIZE_CM = 0.037824
+
+
+def _velocity_threshold_to_px(threshold_deg: float) -> float:
+    return threshold_deg / pixels_to_visual_angle(1, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM, False)
+
+
+def _make_constant_velocity_trial(velocity_px_per_s: float, n: int = 30):
+    """ Every interior sample moves at exactly `velocity_px_per_s` (500Hz), so _detect_impl labels them uniformly. """
+    t = np.arange(n) * _DT_MS
+    x = 500.0 + velocity_px_per_s * (_DT_MS / 1000.0) * np.arange(n)
+    return t, x, np.full(n, 500.0)
+
+
+def _borderline_velocity(threshold_deg: float) -> float:
+    """ A px/s speed between the old (spatial-extent) and the linear threshold, at real Lund2013 geometry. """
+    old = visual_angle_to_pixels(threshold_deg, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM, False)
+    new = _velocity_threshold_to_px(threshold_deg)
+    assert old > new, "test assumption: the spatial-extent conversion over-estimates the px/s threshold"
+    return (old + new) / 2
 
 
 def _deg_to_px(deg: float) -> float:
@@ -144,7 +165,40 @@ class TestIVTDetector(unittest.TestCase):
         )
 
 
+    def test_saccade_threshold_is_converted_linearly(self):
+        """ Guards D-29: the deg/s threshold becomes px/s via the linear per-pixel constant (and metadata says so). """
+        det = IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, saccade_velocity_threshold=45)
+        t, x, y = _make_constant_velocity_trial(_borderline_velocity(45.0))
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM)
+        self.assertTrue(all(out[1:] == EventLabelEnum.SACCADE))
+        self.assertEqual(det._metadata["saccade_velocity_threshold_deg"], 45)
+        self.assertEqual(det._metadata["saccade_velocity_threshold_px"], _velocity_threshold_to_px(45.0))
+
+
 class TestIVVTDetector(unittest.TestCase):
+
+    def test_smooth_pursuit_threshold_is_converted_linearly(self):
+        """ Guards D-29: a speed between the old and the linear px/s threshold is smooth pursuit, not fixation. """
+        det = IVVTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+            saccade_velocity_threshold=45, smooth_pursuit_velocity_threshold=26,
+        )
+        t, x, y = _make_constant_velocity_trial(_borderline_velocity(26.0))
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM)
+        self.assertTrue(all(out[1:] == EventLabelEnum.SMOOTH_PURSUIT))
+
+    def test_inherits_the_linear_saccade_threshold(self):
+        """ Guards D-29: I-VVT's saccade half uses the same linear conversion as I-VT. """
+        det = IVVTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+            saccade_velocity_threshold=45, smooth_pursuit_velocity_threshold=26,
+        )
+        t, x, y = _make_constant_velocity_trial(_borderline_velocity(45.0))
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM)
+        self.assertTrue(all(out[1:] == EventLabelEnum.SACCADE))
 
     def test_classifies_intermediate_velocity_as_smooth_pursuit(self):
         det = IVVTDetector(

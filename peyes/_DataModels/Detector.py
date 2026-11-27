@@ -272,6 +272,11 @@ class IGlobalThresholdDetector(ABC):  # noqa: B024  # mixin: shares a helper, de
             return visual_angle_to_pixels(threshold_deg, vd, ps, use_radians=False)
         raise ValueError(f"Invalid unit: {unit}")
 
+    @staticmethod
+    def _velocity_threshold_to_px(threshold_deg: float, vd: float, ps: float) -> float:
+        """ Converts an angular-velocity threshold (deg/s) to px/s using the linear per-pixel angle constant """
+        return threshold_deg / pixels_to_visual_angle(1, vd, ps, False)
+
 
 class IVTDetector(BaseDetector, IGlobalThresholdDetector):
     """
@@ -335,8 +340,9 @@ class IVTDetector(BaseDetector, IGlobalThresholdDetector):
             raise ValueError("Pixel size must be a positive finite number")
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
         px_velocities = calculate_velocities(x, y, t)
-        px_threshold = self._get_global_threshold(self.saccade_velocity_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
+        px_threshold = self._velocity_threshold_to_px(
+            self.saccade_velocity_threshold_deg, viewer_distance_cm, pixel_size_cm
+        )
         labels[(labels != EventLabelEnum.BLINK) & (px_velocities > px_threshold)] = EventLabelEnum.SACCADE
         labels[(labels != EventLabelEnum.BLINK) & (px_velocities <= px_threshold)] = EventLabelEnum.FIXATION
         self._metadata.update({
@@ -422,8 +428,9 @@ class IVVTDetector(IVTDetector):
         labels = super()._detect_impl(t, x, y, labels, viewer_distance_cm, pixel_size_cm)
         labels[labels == EventLabelEnum.FIXATION] = EventLabelEnum.UNDEFINED  # reset fixation labels
         px_velocities = calculate_velocities(x, y, t)
-        px_threshold = self._get_global_threshold(self.smooth_pursuit_velocity_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
+        px_threshold = self._velocity_threshold_to_px(
+            self.smooth_pursuit_velocity_threshold_deg, viewer_distance_cm, pixel_size_cm
+        )
         labels[(labels == EventLabelEnum.UNDEFINED) & (px_velocities > px_threshold)] = EventLabelEnum.SMOOTH_PURSUIT
         labels[(labels == EventLabelEnum.UNDEFINED) & (px_velocities <= px_threshold)] = EventLabelEnum.FIXATION
         self._metadata.update({
