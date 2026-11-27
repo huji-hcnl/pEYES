@@ -122,6 +122,7 @@ class BaseEvent(ABC):
     def velocities(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the velocity (distance per second) of each sample within the event.
+        Pixel velocities are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of velocities (units are one of px/s, deg/s, rad/s)
         """
@@ -129,17 +130,22 @@ class BaseEvent(ABC):
         unit = unit.lower()
         if unit in {"px", "pixel", "pixels", "px/sec"}:
             return px_velocities
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
+        deg_velocities = px_velocities * self._deg_per_pixel()
         if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size)
+            return deg_velocities
         if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size, use_radians=True)
+            return np.deg2rad(deg_velocities)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
+
+    def _deg_per_pixel(self) -> float:
+        """ Linear visual angle (degrees) subtended by a single pixel """
+        return pixels_to_visual_angle(1, self._viewer_distance, self._pixel_size, False)
 
     @final
     def accelerations(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the acceleration (change in velocity per second) of each sample within the event.
+        Pixel accelerations are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of accelerations (units are one of px/s^2, deg/s^2, rad/s^2)
         """
@@ -147,11 +153,11 @@ class BaseEvent(ABC):
         unit = unit.lower()
         if unit in {"px", "pixel", "pixels", "px/sec"}:
             return px_accelerations
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
+        deg_accelerations = px_accelerations * self._deg_per_pixel()
         if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size)
+            return deg_accelerations
         if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size, use_radians=True)
+            return np.deg2rad(deg_accelerations)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
 
     @final

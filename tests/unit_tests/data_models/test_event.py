@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 import peyes._utils.constants as cnst
+from peyes._DataModels.Detector import NHDetector
 from peyes._DataModels.Event import (
     BaseEvent, FixationEvent, SaccadeEvent, PSOEvent, SmoothPursuitEvent, BlinkEvent
 )
@@ -76,11 +77,43 @@ class TestEvent(unittest.TestCase):
         f = FixationEvent(t=t, x=x, y=y, pixel_size=self._PS, viewer_distance=self._VD)
         expected_px_vel[0] = np.nan  # first velocity is undefined
         self.assertTrue(np.allclose(f.velocities('px'), expected_px_vel, equal_nan=True))
-        expected_deg_vel = np.vectorize(pixels_to_visual_angle)(expected_px_vel, self._VD, self._PS)
+        deg_per_px = pixels_to_visual_angle(1, self._VD, self._PS, False)
+        expected_deg_vel = expected_px_vel * deg_per_px
         self.assertTrue(np.allclose(f.velocities('deg'), expected_deg_vel, equal_nan=True))
-        expected_rad_vel = np.vectorize(pixels_to_visual_angle)(expected_px_vel, self._VD, self._PS, use_radians=True)
-        self.assertTrue(np.allclose(f.velocities('rad'), expected_rad_vel, equal_nan=True))
+        self.assertTrue(np.allclose(f.velocities('rad'), np.deg2rad(expected_deg_vel), equal_nan=True))
         self.assertRaises(ValueError, f.velocities, 'foobar')
+
+    def test_velocity_scales_linearly_instead_of_saturating(self):
+        """ Guards C-1: angular velocity must grow linearly with pixel speed, not saturate near 180 deg/s. """
+        t, x, y = np.arange(21), np.full(21, 40), np.hstack([np.arange(50, 0, -5), np.arange(0, 51, 5)])
+        f = FixationEvent(t=t, x=x, y=y, pixel_size=self._PS, viewer_distance=self._VD)
+        expected = 5000 * pixels_to_visual_angle(1, self._VD, self._PS, False)
+        self.assertGreater(expected, 180)
+        np.testing.assert_allclose(f.velocities('deg')[1:], expected, rtol=1e-9)
+        np.testing.assert_allclose(f.velocities('rad'), np.deg2rad(f.velocities('deg')))
+
+    def test_acceleration_deg_uses_linear_constant(self):
+        """ Guards C-1: angular acceleration is the px/s^2 value times the linear per-pixel angle constant. """
+        t = np.arange(30) * 2.0
+        x = np.cumsum(np.arange(30) ** 2) + 100.0
+        y = np.full(30, 50.0)
+        f = SaccadeEvent(t=t, x=x, y=y, pixel_size=0.04, viewer_distance=67)
+        deg_per_px = pixels_to_visual_angle(1, 67, 0.04, False)
+        np.testing.assert_array_equal(f.accelerations('deg'), f.accelerations('px') * deg_per_px)
+        np.testing.assert_allclose(f.accelerations('rad'), np.deg2rad(f.accelerations('deg')), equal_nan=True)
+        self.assertRaises(ValueError, f.accelerations, 'foobar')
+
+    def test_linear_motion_velocity_matches_nh_detector(self):
+        """ Guards C-1: deg/s of a noiseless ramp equals the one NHDetector derives with the same constant. """
+        sr, n, vd, ps = 500.0, 200, 67.0, 0.037824
+        t = np.arange(n) * (1000.0 / sr)
+        x = 500.0 + 2000.0 * (t / 1000.0)
+        y = np.full(n, 500.0)
+        nh = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        nh._sr = sr
+        nh_v, _ = nh._velocities_and_accelerations(x, y, vd, ps)
+        event_v = FixationEvent(t=t, x=x, y=y, viewer_distance=vd, pixel_size=ps).velocities('deg')
+        np.testing.assert_allclose(event_v[1:], nh_v[1:], rtol=1e-6, atol=1e-6)
 
     def test_overlaps(self):
         t, x, y = np.arange(21), np.full(21, 40), np.hstack([np.arange(50, 0, -5), np.arange(0, 51, 5)])
