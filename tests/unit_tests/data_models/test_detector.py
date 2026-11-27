@@ -9,6 +9,7 @@ from peyes._DataModels.Detector import (
     IVTDetector, IVVTDetector, IDTDetector, IDVTDetector, EngbertDetector, NHDetector, REMoDNaVDetector,
 )
 from peyes._utils.pixel_utils import pixels_to_visual_angle, visual_angle_to_pixels
+from peyes._utils.vector_utils import get_chunk_indices
 
 _VIEWER_DISTANCE_CM = 60.0
 _PIXEL_SIZE_CM = 0.03
@@ -405,6 +406,37 @@ class TestNHDetector(unittest.TestCase):
         self.assertIn(EventLabelEnum.FIXATION, labels)
         self.assertIn(EventLabelEnum.SACCADE, labels)
         self.assertIn("sampling_rate", metadata)
+
+
+class TestNHDetectorSeedAndWindow(unittest.TestCase):
+
+    def test_peak_threshold_seed_follows_the_data(self):
+        """ Guards D-2: the PT seed is the highest option below the data's maximum, not always 300 deg/s. """
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        det._sr = _SAMPLING_RATE_HZ
+        rng = np.random.default_rng(0)
+        v = rng.uniform(5.0, 20.0, size=400)
+        v[200] = 149.0  # above the 125 seed option, below 150
+        with mock.patch("peyes._DataModels.Detector.get_chunk_indices", wraps=get_chunk_indices) as spy:
+            det._calculate_saccade_thresholds(v)
+        first_below_seed = spy.call_args_list[0].args[0]
+        np.testing.assert_array_equal(first_below_seed, v <= 125)
+
+    def test_filter_window_is_odd_and_covers_the_duration(self):
+        """ Guards D-6: an even sample count from filter_duration_ms is rounded up to the next odd window. """
+        from scipy.signal import savgol_filter
+        rng = np.random.default_rng(3)
+        x, y = np.cumsum(rng.normal(0, 1, 200)) + 500, np.cumsum(rng.normal(0, 1, 200)) + 500
+        for sr in (500.0, 300.0, 200.0):
+            det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+            det._sr = sr
+            even_ws = det._calc_num_samples(det.filter_duration_ms, sr)
+            self.assertEqual(0, even_ws % 2, f"test assumption: even window at {sr}Hz")
+            v, _ = det._velocities_and_accelerations(x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+            deg_per_px = pixels_to_visual_angle(1, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM, False)
+            dx = savgol_filter(x, even_ws + 1, det.filter_polyorder, deriv=1, delta=1 / sr)
+            dy = savgol_filter(y, even_ws + 1, det.filter_polyorder, deriv=1, delta=1 / sr)
+            np.testing.assert_allclose(v, np.sqrt(dx ** 2 + dy ** 2) * deg_per_px, rtol=1e-10)
 
 
 class TestREMoDNaVDetector(unittest.TestCase):

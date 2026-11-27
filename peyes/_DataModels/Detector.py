@@ -1089,6 +1089,8 @@ class NHDetector(BaseDetector):
             - https://stackoverflow.com/q/56168730/8543025
             - https://github.com/scipy/scipy/issues/9910
 
+        The Savitzky-Golay window is the odd number of samples that covers at least `filter_duration_ms`.
+
         :param x: 1D array of x coordinates
         :param y: 1D array of y coordinates
         :return: angular velocity and acceleration of each point
@@ -1096,15 +1098,12 @@ class NHDetector(BaseDetector):
         px_to_deg_constant = pixels_to_visual_angle(1, vd, ps, False)
         ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
         if ws <= self.filter_polyorder:
-            # D-6: growing `ws` here (and forcing it odd, since scipy accepts even windows but computes a
-            # genuinely different result) would change NHDetector's output at the article's actual sampling
-            # rates (500/300/200 Hz all yield an even `ws` with the default filter duration) - confirmed via
-            # direct testing, not assumed. Left as a hard failure rather than silently adjusted; the low-rate
-            # fix belongs with D-1/D-2/D-16 in a single article-impact-reviewed pass, not this one.
             raise RuntimeError(
                 f"Cannot compute {self.filter_polyorder}-order Savitzky-Golay filter with window of duration "
                 f"{ws} samples and sampling rate of {self.sr}Hz"
             )
+        if ws % 2 == 0:
+            ws += 1  # scipy accepts even windows but they are not centered; round up so the duration is a floor
         # calculate angular velocity (deg/s): v = sqrt((x')^2 + (y')^2) * pixel-to-angle-constant:
         dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
         dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
@@ -1141,7 +1140,8 @@ class NHDetector(BaseDetector):
     def _calculate_saccade_thresholds(self, v: np.ndarray, max_iters: int = 100) -> (float, float):
         """
         Calculates the threshold velocities for saccade peaks (PT) and saccade onsets (OnT):
-        1. Initialize PT as the maximal value (in range 75-300 deg/s) that has at least one sample with higher velocity.
+        1. Initialize PT as the maximal value (in range 75-300 deg/s) that has at least one sample with higher velocity
+            (the median of the range if no value qualifies).
         2. Iteratively update PT until convergence:
             a. Find samples with velocity below PT.
             b. If enforce_min_dur is True:
@@ -1162,7 +1162,7 @@ class NHDetector(BaseDetector):
         # find the starting PT value, by making sure there are at least 1 peak with higher velocity
         start_pt_options = np.arange(300, 74, -25)
         is_v_above_pt = (v > start_pt_options[:, np.newaxis]).any(axis=1)
-        pt = start_pt_options[np.argmin(is_v_above_pt)] if any(is_v_above_pt) else np.median(start_pt_options)
+        pt = start_pt_options[np.argmax(is_v_above_pt)] if any(is_v_above_pt) else np.median(start_pt_options)
         # iteratively update PT value until convergence
         pt_prev = 0
         is_below_pt = v <= pt
