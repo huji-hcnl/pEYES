@@ -69,6 +69,13 @@ def _make_trial(
     return t, x, y
 
 
+def _add_gaze_noise(x: np.ndarray, y: np.ndarray, seed: int = 0, rms_deg: float = 0.02):
+    """ Adds seeded Gaussian gaze noise of `rms_deg` degrees RMS (a typical eye-tracker precision), in px. """
+    rng = np.random.default_rng(seed)
+    sigma_px = _deg_to_px(rms_deg)
+    return x + rng.normal(0, sigma_px, size=x.shape), y + rng.normal(0, sigma_px, size=y.shape)
+
+
 def _label_runs(labels):
     """Collapses a label sequence into (label, count) runs, e.g. [FIX,FIX,SAC,FIX] -> [(FIX,2),(SAC,1),(FIX,1)]."""
     runs = []
@@ -396,11 +403,15 @@ class TestNHDetector(unittest.TestCase):
     are broad sanity checks (runs cleanly, produces both label types on an unambiguous stimulus), not exact
     per-sample assertions. D-1 through D-9's specific edge-case findings are tracked separately in
     docs/CODE_REVIEW.md, not re-derived here.
+
+    The trial carries 0.02 deg RMS gaze noise: on a noise-free trial NH's adaptive threshold (mean + 6 SD of the
+    sub-threshold velocity) collapses to ~0 and the labels depend on floating-point noise.
     """
 
     def test_runs_without_error_and_produces_both_labels(self):
         det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
         t, x, y = _make_trial(fixation_samples=200, saccade_amplitude_deg=10.0, num_saccades=1)
+        x, y = _add_gaze_noise(x, y)
         labels, metadata = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertEqual(len(labels), len(t))
         self.assertIn(EventLabelEnum.FIXATION, labels)
@@ -440,11 +451,15 @@ class TestNHDetectorSeedAndWindow(unittest.TestCase):
 
 
 class TestREMoDNaVDetector(unittest.TestCase):
-    """Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions."""
+    """
+    Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions. The trial carries
+    0.02 deg RMS gaze noise, like a real recording (adaptive thresholds degenerate on noise-free input).
+    """
 
     def test_runs_without_error_and_produces_both_labels(self):
         det = REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, show_warnings=False)
         t, x, y = _make_trial(fixation_samples=200, saccade_amplitude_deg=10.0, num_saccades=1)
+        x, y = _add_gaze_noise(x, y)
         labels, metadata = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertEqual(len(labels), len(t))
         self.assertIn(EventLabelEnum.FIXATION, labels)
