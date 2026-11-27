@@ -90,6 +90,7 @@ class BaseDetector(ABC):
         # ever writes a fixed, unconditional set of keys, but that's incidental, not guaranteed.
         self._metadata = {}
         self._sr = calculate_sampling_rate(t)
+        self._check_sampling_rate()
         # D-27: a real int dtype instead of `object` (holding EventLabelEnum instances) - int8 covers
         # EventLabelEnum's 6 values with room to spare. Every array op downstream (==, boolean-mask
         # assignment, np.diff-based chunking in merge_chunks/reset_short_chunks) works identically either
@@ -242,6 +243,13 @@ class BaseDetector(ABC):
         if len(t) != len(x) or len(t) != len(y) or len(x) != len(y):
             raise ValueError("t, x and y must have the same length")
         return t, x, y
+
+    def _check_sampling_rate(self) -> None:
+        """
+        Called by `detect()` once the sampling rate is known. Subclasses override it to raise
+        `peyes.UnsupportedSamplingRateError` if they cannot run at `self.sr`; the default accepts every rate.
+        """
+        return None
 
     @staticmethod
     def _calc_num_samples(duration: float, sr: float) -> int:

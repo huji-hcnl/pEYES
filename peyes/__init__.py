@@ -1,6 +1,7 @@
 __version__ = "1.0.0.dev0"   # keep in sync with [project].version in pyproject.toml
 
 import peyes._utils.constants as constants
+from peyes._utils.errors import UnsupportedSamplingRateError, TrialEdgeNaNError
 
 from peyes._utils.event_utils import parse_label
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType, UnparsedEventLabelSequenceType
