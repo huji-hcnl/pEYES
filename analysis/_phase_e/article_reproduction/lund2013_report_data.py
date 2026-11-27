@@ -1,17 +1,19 @@
 """
 Extracts every in-scope Lund2013 result (Table 2, Table 3, Fig. 1-6 and Appendices D2/E2/F2/G2/H2/L3) for the two
-detector arms (see lund2013_helpers.py: PUB = published-equivalent, NEW = all still-deferred Phase E fixes merged) and
-compares them. Each section mirrors the article's own notebook cell for cell (named in its docstring), reusing
+detector arms (see lund2013_helpers.py: PUB = the article's code, read from frozen caches and the frozen P0 report bundle;
+NEW = the v1.0 package, computed here / read from `PROCESSED_DATA_DIR`) and compares them. Each section mirrors the article's own notebook cell for cell (named in its docstring), reusing
 `analysis/statistics/` unchanged. Every Friedman and Kruskal-Wallis row also keeps the post-hoc p-value matrices behind
 it (and, for Friedman, the per-recording score matrix); posthoc.py turns those into the pairwise analysis.
 
-Prerequisites: lund2013_run_processing.py and lund2013_run_processing_pub.py ran under the floor-pinned venv.
+Prerequisites: lund2013_run_processing.py ran under the floor-pinned venv, and the frozen caches and P0 bundle exist.
 This script only *reads* those caches, and must run under an environment whose scipy accepts `nan_policy` in
 `friedmanchisquare` (>= 1.12; the floor-pinned 1.11.4 does not) - the project's shared venv works. PYTHONPATH must
 point at this worktree and PEYES_ANALYSIS_BASE_DIR at the base directory holding the floor-run caches.
 
-Run: python -m analysis._phase_e.article_reproduction.lund2013_report_data
+Run: python -m analysis._phase_e.article_reproduction.lund2013_report_data [--out <bundle.pkl>]
 """
+import argparse
+import functools
 import os
 import pickle
 import time
@@ -27,8 +29,7 @@ import analysis.statistics.sample_metrics as sm
 import analysis.statistics.channel_sdt as ch_sdt
 import analysis.statistics.channel_time_diffs as ctd
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
-from analysis._phase_e.event_velocity_corrected import create_corrected_events
-from analysis._phase_e.event_velocity_impact import (
+from analysis._phase_e.article_reproduction.event_features import (
     ORIG_THRESHOLDS, ANDERSSON_EXTENDED_THRESHOLDS, BIRAWO_THRESHOLDS, _load_image_events_series,
     _calc_threshold_percentiles, _labels_to_events, _events_df_to_series,
 )
@@ -39,15 +40,15 @@ from analysis._phase_e.article_reproduction.report_context import (
     DatasetContext, print_omnibus_rows, print_check_summary,
 )
 from analysis._phase_e.article_reproduction.lund2013_helpers import (
-    DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
-    PUB_KEYS, NEW_KEYS,
+    DATASET_NAME, FROZEN_MAIN_DIR, FROZEN_P0_DIR, FROZEN_PUB_DIR, PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2,
+    MULTI_COMP, PUB_KEYS, NEW_KEYS,
 )
 
 warnings.filterwarnings("ignore")
 
 GT_COLS = [GT1, GT2]
 KEYS = {"pub": PUB_KEYS, "new": NEW_KEYS}
-CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, GT_COLS, KEYS, MULTI_COMP)
+CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, FROZEN_MAIN_DIR, FROZEN_PUB_DIR, GT_COLS, KEYS, MULTI_COMP)
 FIXATION_LABEL, SACCADE_LABEL = 1, 2
 THRESHOLD = 5           # samples; the article's dt<=5 convention for boundary sensitivity
 MATCHING_THRESHOLD = 20  # samples; matches farther apart than this are not "hits" (fig3-temporal_alignment.ipynb)
@@ -97,14 +98,20 @@ def _count_events(series: pd.Series) -> pd.DataFrame:
     return res
 
 
+@functools.lru_cache(maxsize=1)
+def frozen_bundle() -> dict:
+    """ The report bundle the article's code produced (P0, frozen): the published arm's velocity-derived values cannot
+    be recomputed from Event objects, whose velocities are computed lazily by the current package. """
+    with open(os.path.join(FROZEN_P0_DIR, f"{DATASET_NAME}_report_bundle.pkl"), "rb") as f:
+        return pickle.load(f)
+
+
 def section_table2() -> dict:
-    print("\n=== Table 2: raw annotation statistics (regenerated with both event constructors) ===")
+    print("\n=== Table 2: raw annotation statistics (published events: frozen; v1.0 events: regenerated) ===")
     dataset = u.load_dataset(DATASET_NAME, verbose=False)
     stats = {annot: _sample_stats(dataset, annot) for annot in GT_COLS}
-    counts = {}
-    for name, create_fn in (("shipped_events", peyes.create_events), ("corrected_events", create_corrected_events)):
-        events = _labels_to_events(dataset, create_fn)
-        counts[name] = _count_events(_events_df_to_series(events, min_num_samples=2))
+    frozen_rows = {(row["stimulus"], row["annotator"]): row for row in frozen_bundle()["table2"]["rows"]}
+    counts = _count_events(_events_df_to_series(_labels_to_events(dataset, peyes.create_events), min_num_samples=2))
     stim_map = {"all": ("ALL", "total"), "image": ("image", "image"), "video": ("video", "video"),
                 "moving_dot": ("moving_dot", "moving_dot")}
     label_cols = [0, 1, 2, 3, 4, 5]
@@ -117,12 +124,13 @@ def section_table2() -> dict:
         regenerated = {"subjects": st_row["num_subjects"], "sessions": st_row["num_trials"],
                        "samples": st_row["num_samples"],
                        "pct_labels": tuple(float(st_row.get(c, 0.0)) for c in label_cols)}
-        per_events = {}
-        for name, table in counts.items():
-            row = table.loc[(ev_key, annot)]
-            per_events[name] = {"n_events": float(row["total"]),
-                                "pct_events": tuple(100.0 * float(row.get(c, 0.0)) / float(row["total"])
-                                                    for c in event_cols)}
+        row = counts.loc[(ev_key, annot)]
+        per_events = {
+            "shipped_events": frozen_rows[(stim, annot)]["regenerated"]["events"]["shipped_events"],
+            "corrected_events": {"n_events": float(row["total"]),
+                                 "pct_events": tuple(100.0 * float(row.get(c, 0.0)) / float(row["total"])
+                                                     for c in event_cols)},
+        }
         regenerated["events"] = per_events
         max_shipped_vs_corrected = float(max(
             abs(per_events["shipped_events"]["n_events"] - per_events["corrected_events"]["n_events"]),
@@ -219,14 +227,13 @@ def _table3_text_statements(tables: dict) -> List[dict]:
 
 
 def section_table3() -> dict:
-    print("\n=== Table 3: threshold coverage of the raters' own events (shipped vs C-1-corrected velocities) ===")
-    shipped_series = _load_image_events_series(peyes.create_events)
-    corrected_series = _load_image_events_series(create_corrected_events)
+    print("\n=== Table 3: threshold coverage of the raters' own events (published: frozen; v1.0: regenerated) ===")
+    corrected_series = _load_image_events_series(peyes.create_events)
     tables = {}
     for name, thresholds in (("orig", ORIG_THRESHOLDS), ("andersson_extended", ANDERSSON_EXTENDED_THRESHOLDS),
                              ("birawo", BIRAWO_THRESHOLDS)):
         tables[name] = {
-            "shipped": _calc_threshold_percentiles(shipped_series, thresholds),
+            "shipped": frozen_bundle()["table3"]["tables"][name]["shipped"],
             "corrected": _calc_threshold_percentiles(corrected_series, thresholds),
         }
     published_cells = _table3_published_cells(tables)
@@ -260,12 +267,11 @@ def section_fig1() -> dict:
         events = events.loc[:, events.columns.get_level_values(peyes.constants.TRIAL_ID_STR).isin(stim_trials)]
         return events.dropna(axis=0, how="all")
 
-    sources = {"main": image_events(PROCESSED_DATA_DIR)}
-    if os.path.isfile(os.path.join(PUB_PROCESSED_DATA_DIR, DATASET_NAME, f"{peyes.constants.EVENTS_STR}.pkl")):
-        sources["pub"] = image_events(PUB_PROCESSED_DATA_DIR)
+    sources = {"v1": image_events(PROCESSED_DATA_DIR), "frozen_main": image_events(FROZEN_MAIN_DIR),
+               "frozen_pub": image_events(FROZEN_PUB_DIR)}
 
     def features(labeler: str, label: EventLabelEnum) -> dict:
-        source = sources["pub"] if labeler in rc.PUB_ONLY_KEYS else sources["main"]
+        source = sources[rc.column_source(labeler)]
         all_events = source.xs(labeler, level=peyes.constants.LABELER_STR, axis=1).stack().dropna()
         events = [e for e in all_events if e.label == label]
         summary = peyes.summarize_events(events) if events else pd.DataFrame()
@@ -283,8 +289,6 @@ def section_fig1() -> dict:
             arms = {}
             for arm, keys in KEYS.items():
                 key = next(k for k in keys if rc.canon(k) == det)
-                if key in rc.PUB_ONLY_KEYS and "pub" not in sources:
-                    continue
                 arms[arm] = features(key, label)
             a, b = arms.get("pub"), arms.get("new")
             if a and b:
@@ -437,6 +441,9 @@ def section_fig6_appendixL3() -> List[dict]:
 ########################################################################################################################
 
 def main():
+    parser = argparse.ArgumentParser(description="Extracts the Lund2013 report bundle.")
+    parser.add_argument("--out", default=os.path.join(PROCESSED_DATA_DIR, DATASET_NAME, "report_bundle.pkl"))
+    out_path = parser.parse_args().out
     start = time.time()
     bundle = {"dataset": DATASET_NAME, "arms": KEYS, "stimulus_type": STIMULUS_TYPE}
     bundle["table2"] = section_table2()
@@ -449,7 +456,7 @@ def main():
     bundle["alignment_cells"] = alignment["cells"]
     bundle["checks"] = CTX.reproduction_checks(omnibus, alignment["cells"], load_committed(DATASET_NAME))
     print_check_summary(bundle["checks"])
-    out_path = os.path.join(PROCESSED_DATA_DIR, DATASET_NAME, "report_bundle.pkl")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
         pickle.dump(bundle, f)
     print(f"\nSaved report bundle to {out_path} ({time.time() - start:.0f}s)")

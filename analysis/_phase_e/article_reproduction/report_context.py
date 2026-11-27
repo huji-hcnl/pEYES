@@ -20,8 +20,9 @@ ALIGNMENT_METRICS = ["num_gt", "num_pred", "num_matches", "hit_rate", "ppv", "f1
 @dataclass
 class DatasetContext:
     dataset: str
-    main_dir: str
-    pub_dir: str
+    v1_dir: str
+    frozen_main_dir: str
+    frozen_pub_dir: str
     gt_cols: Sequence[str]
     keys: Dict[str, List[str]]          # arm -> its 7 detector column names
     multi_comp: str
@@ -29,14 +30,9 @@ class DatasetContext:
 
     # ------------------------------------------------------------------ loading
     def load(self, loader: Callable, **kwargs) -> pd.DataFrame:
-        """ The article's own loader on the main run, plus the PUB-only detector columns from the second directory. """
-        main = loader(self.dataset, self.main_dir, **kwargs)
-        try:
-            pub = loader(self.dataset, self.pub_dir, **kwargs)
-        except FileNotFoundError:
-            print(f"  (no published-equivalent cache for {loader.__module__}.{loader.__name__} {kwargs} - PUB arm skipped)")
-            pub = None
-        return rc.merge_pub_arm(main, pub)
+        """ The article's own loader on the v1 run and on the two frozen PUB-arm caches, merged by `rc.merge_pub_arm`. """
+        return rc.merge_pub_arm(*(loader(self.dataset, directory, **kwargs)
+                                  for directory in (self.v1_dir, self.frozen_main_dir, self.frozen_pub_dir)))
 
     def arm_frames(self, frame: pd.DataFrame) -> Dict[str, pd.DataFrame]:
         """ One restricted frame per arm whose 7 detectors are all present in `frame`. """

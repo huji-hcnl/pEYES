@@ -1,12 +1,14 @@
 """
-Regenerates the article's six main-text figures (Nir & Deouell, 2026, Fig. 1-6) for the two detector arms of the merged-fix
-reproduction (lund2013_helpers.py: PUB = published-equivalent, NEW = all still-deferred Phase E fixes merged), for the
+Regenerates the article's six main-text figures (Nir & Deouell, 2026, Fig. 1-6) for the two detector arms of the article
+reproduction (lund2013_helpers.py: PUB = the article's code, read from frozen caches; NEW = the v1.0 package), for the
 side-by-side comparison report (build_comparison_report.py).
 
 The figures are drawn by the authors' own notebook cells, executed verbatim (`analysis/_article_results/lund2013/
 detector_analysis/fig*.ipynb`; only their code cells are read, never their saved outputs). Each notebook's data-loading
 cells are replaced by the arm's data, loaded through the same `analysis/statistics/` loaders the audit used
-(report_context.DatasetContext), so every plotted value comes from the pipeline caches of lund2013_run_processing.py.
+(report_context.DatasetContext), so every plotted value comes from the pipeline caches of lund2013_run_processing.py (NEW) and the frozen caches (PUB).
+PUB events are read from the frozen caches for count / duration / amplitude only: their velocities are computed lazily by
+the current package, so no velocity-derived feature of a PUB event may be used.
 Three things differ from a notebook run, none of them in what is drawn: `Figure.write_image` writes through headless Chrome
 (comparison_figure_export.py), `Figure.show` does nothing, and `FIGURES_DIR` points at this script's output directory.
 
@@ -37,9 +39,10 @@ import analysis.statistics.sample_metrics as sm
 from analysis._phase_e.article_reproduction import report_common as rc
 from analysis._phase_e.article_reproduction.comparison_figure_export import export_png
 from analysis._phase_e.article_reproduction.lund2013_helpers import (
-    DATASET_NAME, GT1, GT2, MULTI_COMP, NEW_KEYS, PROCESSED_DATA_DIR, PUB_KEYS, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE,
+    DATASET_NAME, FROZEN_MAIN_DIR, FROZEN_PUB_DIR, GT1, GT2, MULTI_COMP, NEW_KEYS, PROCESSED_DATA_DIR, PUB_KEYS,
+    STIMULUS_TYPE,
 )
-from analysis._phase_e.article_reproduction.lund2013_helpers import DETECTORS as DETECTORS_BY_KEY, PUB_DETECTORS
+from analysis._phase_e.article_reproduction.lund2013_helpers import DETECTORS as DETECTORS_BY_KEY
 from analysis._phase_e.article_reproduction.report_context import DatasetContext
 from peyes._DataModels.Detector import IGlobalThresholdDetector
 
@@ -64,7 +67,7 @@ FIGURE_CELLS = {
 # the file each figure's last cell writes, and the name it is published under here
 FIGURE_FILES = {1: "fig_1.png", 2: "fig_2-RA.png", 3: "fig3-RA.png", 4: "fig4-RA.png", 5: "fig5-RA.png", 6: "fig6-saccade.png"}
 
-CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, [GT1, GT2], KEYS, MULTI_COMP)
+CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, FROZEN_MAIN_DIR, FROZEN_PUB_DIR, [GT1, GT2], KEYS, MULTI_COMP)
 
 
 ########################################################################################################################
@@ -164,11 +167,11 @@ def load_events(directory: str) -> pd.DataFrame:
     return events.dropna(axis=0, how="all")
 
 
-def events_by_labeler(main: pd.DataFrame, pub: Optional[pd.DataFrame], arm: str) -> Dict[str, pd.Series]:
+def events_by_labeler(sources: Dict[str, pd.DataFrame], arm: str) -> Dict[str, pd.Series]:
     """ fig1 cell 3: one Series of events per labeler (annotators first, then the arm's detectors, canonical names). """
     result = {}
     for key in [GT1, GT2] + KEYS[arm]:
-        source = pub if key in rc.PUB_ONLY_KEYS else main
+        source = sources[rc.column_source(key)]
         result[rc.canon(key)] = source.xs(key, level=peyes.constants.LABELER_STR, axis=1).stack().dropna()
     return result
 
@@ -196,9 +199,8 @@ class ArmInputs:
             at_threshold = CTX.load(ch_sdt.load, label=label, stimulus_type=STIMULUS_TYPE, threshold=BOUNDARY_THRESHOLD,
                                     channel_type=None)
             self.csdt_at_threshold[label] = at_threshold.drop(index=['P', 'PP', 'N', 'TP'], level=peyes.constants.METRIC_STR)
-        self.events_main = load_events(PROCESSED_DATA_DIR)
-        pub_path = os.path.join(PUB_PROCESSED_DATA_DIR, DATASET_NAME, f"{peyes.constants.EVENTS_STR}.pkl")
-        self.events_pub = load_events(PUB_PROCESSED_DATA_DIR) if os.path.isfile(pub_path) else None
+        self.events = {"v1": load_events(PROCESSED_DATA_DIR), "frozen_main": load_events(FROZEN_MAIN_DIR),
+                       "frozen_pub": load_events(FROZEN_PUB_DIR)}
         print(f"loaded cached frames in {time.time() - start:.0f}s")
 
     def d_prime_wide(self, label: int, arm: str) -> pd.DataFrame:
@@ -210,7 +212,7 @@ class ArmInputs:
 
     def prepared(self, figure: int, arm: str) -> Dict[str, object]:
         if figure == 1:
-            by_labeler = events_by_labeler(self.events_main, self.events_pub, arm)
+            by_labeler = events_by_labeler(self.events, arm)
             return {"fixations_by_labelers": label_subset(by_labeler, peyes._DataModels.EventLabelEnum.EventLabelEnum.FIXATION),
                     "saccades_by_labelers": label_subset(by_labeler, peyes._DataModels.EventLabelEnum.EventLabelEnum.SACCADE)}
         if figure == 2:
@@ -268,10 +270,10 @@ def table1_for_arm(inputs: ArmInputs, arm: str) -> dict:
     """ Table 1, regenerated from the code and its output: a detector's threshold type is whether its class is a global-
     threshold detector, and its EM types are the labels it actually produced on the image recordings. """
     counts = {name: dict(collections.Counter(event.label.name for event in series))
-              for name, series in events_by_labeler(inputs.events_main, inputs.events_pub, arm).items()}
-    all_detectors = {**DETECTORS_BY_KEY, **PUB_DETECTORS}
-    threshold_type = {rc.canon(key): "Global" if isinstance(all_detectors[key], IGlobalThresholdDetector) else "Adaptive"
-                      for key in KEYS[arm]}
+              for name, series in events_by_labeler(inputs.events, arm).items()}
+    all_detectors = {rc.canon(key): detector for key, detector in DETECTORS_BY_KEY.items()}
+    threshold_type = {rc.canon(key): "Global" if isinstance(all_detectors[rc.canon(key)], IGlobalThresholdDetector)
+                      else "Adaptive" for key in KEYS[arm]}
     return {"event_counts": {d: counts[d] for d in DETECTORS}, "threshold_type": threshold_type}
 
 

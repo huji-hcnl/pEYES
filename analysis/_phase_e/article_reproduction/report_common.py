@@ -13,7 +13,9 @@ Effect sizes (one per test family, each with the benchmark set the report cites)
     proportions      Cohen's h between two rates         benchmarks 0.2 / 0.5 / 0.8
     means            Cohen's d, pooled SD                benchmarks 0.2 / 0.5 / 0.8
 """
-from typing import Dict, Optional, Sequence, Tuple
+import glob
+import os
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -25,7 +27,11 @@ import analysis.utils as u
 
 ALPHA, MARGINAL_ALPHA = 0.05, 0.075
 ARMS = ("pub", "new")
-PUB_ONLY_KEYS = ("idt_pub", "idvt_pub")     # the only PUB-arm columns that live in the second output directory
+PUB_ONLY_KEYS = ("idt_pub", "idvt_pub")     # PUB-arm columns that live in the second frozen directory
+PUB_MAIN_KEYS = ("ivt", "ivvt", "engbert", "nh", "remodnav")    # PUB-arm columns that live in the first frozen directory
+_BASE_DETECTORS = ("ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav")
+NEW_KEYS = tuple(f"{d}_new" for d in _BASE_DETECTORS)
+_DETECTOR_COLUMNS = frozenset(_BASE_DETECTORS) | frozenset(NEW_KEYS) | frozenset(PUB_ONLY_KEYS)
 
 _THRESHOLDS = {
     "W": (0.1, 0.3, 0.5), "r": (0.1, 0.3, 0.5), "d": (0.2, 0.5, 0.8), "h": (0.2, 0.5, 0.8), "eta2": (0.01, 0.06, 0.14),
@@ -84,12 +90,67 @@ def cohens_d(mean1: float, sd1: float, n1: float, mean2: float, sd2: float, n2: 
 # frames: merging the PUB arm's second output directory, and restricting to one arm at a time
 ########################################################################################################################
 
-def merge_pub_arm(main: pd.DataFrame, pub: Optional[pd.DataFrame]) -> pd.DataFrame:
-    """ Adds the PUB-only detector columns (`idt_pub`, `idvt_pub`) of `pub` to the main run's frame. """
-    if pub is None:
-        return main
-    keep = pub.columns.get_level_values(u.PRED_STR).isin(PUB_ONLY_KEYS)
-    return pd.concat([main, pub.loc[:, keep]], axis=1)
+def column_source(labeler: str) -> str:
+    """ Where a labeler's pipeline output lives: "frozen_pub", "frozen_main" (PUB-arm detectors) or "v1" (NEW arm, raters). """
+    if labeler in PUB_ONLY_KEYS:
+        return "frozen_pub"
+    return "frozen_main" if labeler in PUB_MAIN_KEYS else "v1"
+
+
+def _take(frame: pd.DataFrame, keep: Callable[[str], bool]) -> pd.DataFrame:
+    return frame.loc[:, [keep(pred) for pred in frame.columns.get_level_values(u.PRED_STR)]]
+
+
+def _pipeline_order(head: pd.DataFrame, v1: pd.DataFrame) -> pd.DataFrame:
+    """ `head`'s columns in the order the single article run wrote them: the v1 columns as they are, each published
+    detector right before its `_new` counterpart. Unstacking a matrix follows column order, so this keeps the
+    recordings' order (and with it every downstream frame) as it was. """
+    names = list(head.columns.names)
+    pred_level = names.index(u.PRED_STR)
+    position = {column: i for i, column in enumerate(v1.columns)}
+
+    def key(column: tuple) -> float:
+        if column in position:
+            return position[column]
+        partner = list(column)
+        partner[pred_level] = f"{column[pred_level]}_new"
+        return position[tuple(partner)] - 0.5
+
+    return head.iloc[:, np.argsort([key(c) for c in head.columns], kind="stable")]
+
+
+def merge_pub_arm(v1: pd.DataFrame, frozen_main: pd.DataFrame, frozen_pub: pd.DataFrame) -> pd.DataFrame:
+    """ One labeler-columned frame: the NEW-arm detectors (`*_new`) and the human raters from the v1 run, the PUB-arm
+    `PUB_MAIN_KEYS` from the first frozen cache and `PUB_ONLY_KEYS` from the second. Never takes a HEAD-era `idt`/`idvt`
+    or a drop-in `*_new` column from a frozen cache; raises if an expected column is missing or taken twice. """
+    parts = {
+        "v1": _take(v1, lambda pred: pred in NEW_KEYS or pred not in _DETECTOR_COLUMNS),
+        "frozen_main": _take(frozen_main, lambda pred: pred in PUB_MAIN_KEYS),
+        "frozen_pub": _take(frozen_pub, lambda pred: pred in PUB_ONLY_KEYS),
+    }
+    expected = {"v1": set(NEW_KEYS), "frozen_main": set(PUB_MAIN_KEYS), "frozen_pub": set(PUB_ONLY_KEYS)}
+    seen: set = set()
+    for name, part in parts.items():
+        preds = set(part.columns.get_level_values(u.PRED_STR))
+        if not expected[name] <= preds:
+            raise ValueError(f"{name}: missing detector columns {sorted(expected[name] - preds)}")
+        if seen & preds:
+            raise ValueError(f"{name}: columns {sorted(seen & preds)} already taken from another source")
+        seen |= preds
+    head = pd.concat([parts["v1"], parts["frozen_main"]], axis=1)
+    merged = pd.concat([_pipeline_order(head, parts["v1"]), parts["frozen_pub"]], axis=1)
+    if not merged.columns.is_unique:
+        raise ValueError("merged frame has duplicated columns")
+    return merged
+
+
+def refuse_populated_dir(directory: str) -> None:
+    """ `full_pipeline` reuses any pickle it finds in its output directory, so a run into a populated one would silently
+    mix old and new results. """
+    found = [p for p in glob.glob(os.path.join(directory, "**", "*.pkl"), recursive=True)
+             if not os.path.basename(p).startswith("report_bundle")]
+    if found:
+        raise SystemExit(f"Refusing to run: {directory} already holds pipeline pickles (e.g. {found[0]})")
 
 
 def restrict(df: pd.DataFrame, pred_keys: Sequence[str], gt_cols: Sequence[str]) -> pd.DataFrame:

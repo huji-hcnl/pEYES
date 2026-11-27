@@ -1,16 +1,16 @@
 """
 Extracts every in-scope HFC-image result (Appendices I2/J1/K3/L, plus the annotation statistics quoted in the
 results text; fixation-only - HFC has no saccade ground truth) for the same two detector arms as
-lund2013_report_data.py (PUB = published-equivalent, NEW = all still-deferred Phase E fixes merged), through the same
+lund2013_report_data.py (PUB = the article's code, read from frozen caches; NEW = the v1.0 package), through the same
 `DatasetContext` code paths, including the post-hoc p-value matrices that posthoc.py analyzes. Each section names the
 HFC notebook it mirrors. HFC has no Table 3 / Fig. 1 equivalents (no such notebook exists under
 `analysis/_article_results/hfc/`).
 
-Prerequisites, environment and run instructions: as lund2013_report_data.py (run after hfc_run_processing.py and
-hfc_run_processing_pub.py).
+Prerequisites, environment and run instructions: as lund2013_report_data.py (run after hfc_run_processing.py).
 
-Run: python -m analysis._phase_e.article_reproduction.hfc_report_data
+Run: python -m analysis._phase_e.article_reproduction.hfc_report_data [--out <bundle.pkl>]
 """
+import argparse
 import os
 import pickle
 import time
@@ -32,7 +32,7 @@ from analysis._phase_e.article_reproduction.report_context import (
     DatasetContext, print_omnibus_rows, print_check_summary,
 )
 from analysis._phase_e.article_reproduction.hfc_helpers import (
-    DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
+    DATASET_NAME, FROZEN_MAIN_DIR, FROZEN_PUB_DIR, PROCESSED_DATA_DIR, STIMULUS_TYPE, GT1, GT2, MULTI_COMP,
     PUB_KEYS, NEW_KEYS,
 )
 
@@ -40,7 +40,7 @@ warnings.filterwarnings("ignore")
 
 GT_COLS = [GT1, GT2]
 KEYS = {"pub": PUB_KEYS, "new": NEW_KEYS}
-CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, PUB_PROCESSED_DATA_DIR, GT_COLS, KEYS, MULTI_COMP,
+CTX = DatasetContext(DATASET_NAME, PROCESSED_DATA_DIR, FROZEN_MAIN_DIR, FROZEN_PUB_DIR, GT_COLS, KEYS, MULTI_COMP,
                      printed_rto_is_absolute=True)
 FIXATION_LABEL = 1
 THRESHOLD = 5           # samples
@@ -223,6 +223,9 @@ def section_appendixL() -> List[dict]:
 ########################################################################################################################
 
 def main():
+    parser = argparse.ArgumentParser(description="Extracts the HFC report bundle.")
+    parser.add_argument("--out", default=os.path.join(PROCESSED_DATA_DIR, DATASET_NAME, "report_bundle.pkl"))
+    out_path = parser.parse_args().out
     start = time.time()
     bundle = {"dataset": DATASET_NAME, "arms": KEYS, "stimulus_type": STIMULUS_TYPE}
     bundle["annotations"] = section_annotations()
@@ -233,7 +236,7 @@ def main():
     bundle["alignment_cells"] = alignment["cells"]
     bundle["checks"] = CTX.reproduction_checks(omnibus, alignment["cells"], load_committed(DATASET_NAME))
     print_check_summary(bundle["checks"])
-    out_path = os.path.join(PROCESSED_DATA_DIR, DATASET_NAME, "report_bundle.pkl")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
         pickle.dump(bundle, f)
     print(f"\nSaved report bundle to {out_path} ({time.time() - start:.0f}s)")
