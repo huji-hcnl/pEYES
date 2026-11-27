@@ -7,7 +7,7 @@ article's own content (published_reference.py) and the static layout text of Tab
 
 Terms:
     published   the article as published (the PDF): its figures, tables and values
-    v1.0        every Phase E fix merged (the audit's "corrected" arm)
+    v1.0        the pEYES v1.0 package itself (plain create_detector and create_events; the audit's "v1.0" arm)
 
 The published values the marks are measured against. The tables print their values (Table 1 marks, Table 2, 3 and 4 cells). A figure
 prints none of the numbers behind it, so for the figures the published value is the one the article's released code produces (the audit's
@@ -26,6 +26,7 @@ Marks, by the largest percent change an item shows between the published value a
     Large change        largest change above 50% (the article's conclusions still hold)
     Contradicting finding   a statistical test changes significance, or an effect changes sign
 """
+import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -242,10 +243,16 @@ def table1(numbers: dict) -> Item:
     changed = " ".join(sentence(*d) for d in diffs) if diffs else "No mark changes."
     n_marks = len(pubref.TABLE1) * len(EM_COLUMNS)
     share = 100 * len(diffs) / n_marks
-    # the one thin published mark, I-DT's blinks: its window loop relabels the blink samples every detector starts from
-    idt_blinks = any((published_name, short) == ("I-DT", "BLI") for published_name, short, *_ in thin_marks(numbers))
-    why = ("I-DT's window loop relabels the blink samples every detector starts from as fixation or saccade, so it cannot output a blink "
-           "(the one it kept was a trailing one, which v1.0 now labels too)." if idt_blinks else "Multiple implementation updates to the detectors.")
+    # the one thin published mark, I-DT's blinks: the article's code relabeled the blink samples every detector starts from
+    thin = [t for t in thin_marks(numbers) if t[:2] == ("I-DT", "BLI")]
+    if thin and not diffs:
+        why = (f"The article's I-DT relabeled the blink samples every detector starts from as fixation or saccade, so its blink mark rested on "
+               f"{thin[0][2]} event; v1.0 keeps them as blinks ({thin[0][3]} events), so the mark is now true.")
+    elif thin:
+        why = (f"The article's I-DT relabeled the blink samples every detector starts from as fixation or saccade, so its blink mark rested on "
+               f"{thin[0][2]} event (v1.0: {thin[0][3]}).")
+    else:
+        why = "Multiple implementation updates to the detectors."
     return Item(
         "table1", "Table", 1, "Detectors implemented in pEYES", 3, verdict(share, changed=bool(diffs)), changed, changed, why, right_html=render(),
         peak=(share, f"{len(diffs)} of {n_marks} marks"), cells=(len(diffs), n_marks, "marks"))
@@ -377,6 +384,18 @@ def _shown(cell_arm: Optional[dict]) -> Optional[Tuple[float, float, float]]:
     return round(100 * cell_arm["hit_rate"], 1), round(cell_arm["RTO"], 1), round(cell_arm["RTD"], 1)
 
 
+def table4_origin_text() -> str:
+    """ Where the published Table 4 itself parts from the final released code, from the authors' two committed runs (published_provenance). """
+    origin = prov.table4_origin()
+    if not origin:
+        return " Part of the difference is in the published table itself."
+    early, late = origin["early only"], origin["late only"]
+    return (f" Part of the difference is in the published table itself, which mixes two runs of the authors' code: {sum(early.values())} values "
+            f"({names([d for d in DET if early[d]])}) come from a run of April 2025, which read the 500 Hz recordings as 500.0 Hz (the final code "
+            f"reads 499.9 Hz, and so does v1.0), {sum(late.values())} ({names([d for d in DET if late[d]])}) from a later run, "
+            f"and {len(origin['neither'])} match neither run (typos).")
+
+
 def table4(bundle: dict) -> Item:
     cells = [c for c in bundle["alignment_cells"] if c["item"] == "Table 4"]
     by = {(c["gt"], c["event"], c["channel"], c["detector"]): c for c in cells}
@@ -438,8 +457,7 @@ def table4(bundle: dict) -> Item:
     differing = [c for c in comparable if c["arms"].get("pub") and any(c["published"][j] != _shown(c["arms"]["pub"])[j] for j in range(3))]
     audit_counts = [k for k in bundle["checks"] if k["item"] == "Table 4" and k["printed_ok"] is not None]
     assert (len(differing), len(comparable)) == (sum(1 for k in audit_counts if not k["printed_ok"]), len(audit_counts)),         "Table 4 published-vs-released-code count disagrees with the audit"
-    mixed = ", which mixes two runs of the authors' code" if prov.table4_origin() else ""
-    why = why_updates({d: v for d, v in moves.items() if d in DET}) + f" Part of the difference is in the published table itself{mixed}."
+    why = why_updates({d: v for d, v in moves.items() if d in DET}) + table4_origin_text()
     return Item(
         "table4", "Table", 4, "Temporal alignment of fixation and saccade boundaries", 10,
         verdict(peak[0], changed=n_changed > 0, tests=tests_for(bundle, "Table 4 / Fig. 3 / Appendix F2")),
@@ -577,8 +595,11 @@ def fig6(bundle: dict, numbers: dict, published: Dict[str, Dict[str, Dict[str, f
     dots = {d: [published["RA"][b][d] for b in ("onset", "offset")] for d in ("remodnav", "all")}
     then, now = prov.fig6_pooled_medians(prov.EARLY), prov.fig6_pooled_medians(prov.LATE)
     stale = bool(then and now) and all(abs(dots["all"][j] - then["RA"][j]) < 0.05 and abs(dots["all"][j] - now["RA"][j]) > 0.2 for j in (0, 1))
-    why = why_updates(moves) + (" The published REMoDNaV and All Detectors dots predate a fix to REMoDNaV, so they differ from the article's own Fig. 5 and Appendix L3."
-                                if stale else " Part of the difference is in the published figure itself.")
+    gap = prov.rerun_fig6_gap()
+    fig6_tail = ("" if gap is None else f" (re-running that state gives pooled medians within {math.ceil(gap * 100) / 100:.2f} of the figure's)")
+    why = why_updates(moves) + (f" The published REMoDNaV and All Detectors dots come from an earlier code state: REMoDNaV's minimum saccade duration was "
+                                f"still wrong (fixed in June 2025) and the sampling rate was read as 500.0 Hz, not 499.9{fig6_tail}. They differ from the "
+                                "article's own Fig. 5 and Appendix L3." if stale else " Part of the difference is in the published figure itself.")
     off_code = any(abs(rel_change(pub[gt][boundary][d]["median"], published[gt][boundary][d])) >= SLIGHT_PCT
                    for gt in ("RA", "MN") for boundary in ("onset", "offset") for d in DET)
     return Item(
