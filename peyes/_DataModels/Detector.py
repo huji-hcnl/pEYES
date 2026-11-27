@@ -522,7 +522,7 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             pixel_size_cm: float,
     ) -> np.ndarray:
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
-        # line_dispersion ignores NaN, so windows grow across blinks and the writes below would relabel blink
+        # D-30: line_dispersion ignores NaN, so windows grow across blinks and the writes below would relabel blink
         # samples; they are restored after the loop (which never reads `labels`)
         is_blink = labels == EventLabelEnum.BLINK
         ws = self._calculate_window_size_samples(t)
@@ -604,7 +604,7 @@ class IDVTDetector(IDTDetector, IVTDetector):
     2. Identify saccades using the velocity-threshold algorithm:
         2.A. Calculate the angular velocity of the gaze data
         2.B. Identify saccade candidates as samples with angular velocity greater than the saccade threshold
-    3. Samples with a finite velocity not above the saccade threshold and dispersion above the fixation threshold are
+    3. Samples with a finite velocity not above the saccade threshold that lie outside an I-DT fixation are
         classified as smooth pursuits.
 
     Note: this deliberately deviates from a definition of smooth pursuit as neither fixation nor saccade. Samples
@@ -1100,7 +1100,8 @@ class NHDetector(BaseDetector):
             raise UnsupportedSamplingRateError(
                 f"NHDetector cannot run at {self.sr} Hz: filter_duration_ms={self.filter_duration_ms} gives a "
                 f"{ws}-sample Savitzky-Golay window, which must exceed filter_polyorder={self.filter_polyorder}. "
-                f"Use data sampled above {min_rate} Hz or increase filter_duration_ms."
+                f"Use data sampled above {min_rate:g} Hz (an estimated rate within 0.1% of a standard rate is snapped "
+                f"to it) or increase filter_duration_ms."
             )
 
     def _velocities_and_accelerations(self, x: np.ndarray, y: np.ndarray, vd, ps) -> (np.ndarray, np.ndarray):
@@ -1172,8 +1173,8 @@ class NHDetector(BaseDetector):
             a. Find samples with velocity below PT.
             b. If enforce_min_dur is True:
                 - ignore samples that aren't part of a chunk of length >= min_fixation_samples.
-                - chunks of sufficient length are shortened by min_saccade_samples // 3 samples at each edge, to avoid
-                    contamination from saccades.
+                - chunks of sufficient length are shortened at each edge by min_saccade_duration // 3 in samples, at
+                    least 1, to avoid contamination from saccades.
             c. Calculate mean & std of velocity below PT.
             d. Update PT = mean + 6 * std
         3. After convergence, calculate OnT as the mean velocity of samples below PT + 3 * std of velocity below PT.
@@ -1429,7 +1430,8 @@ class REMoDNaVDetector(BaseDetector):
     :param name: the name of the detector. Default is the class name.
     :param median_filter_duration_ms: the duration of the median filter (ms), default is 50 ms
     :param savgol_filter_polyorder: the polynomial order for the Savitzky-Golay filter, default is 2
-    :param savgol_filter_duration_ms: the duration of the Savitzky-Golay filter (ms), default is 19 ms
+    :param savgol_filter_duration_ms: the duration of the Savitzky-Golay filter (ms), default is 19 ms; remodnav needs
+        an odd sample count above the polyorder, so an even count is rounded up to odd (at least 3 at polyorder 2)
     :param max_velocity: the maximum velocity of the gaze data (deg/s), default is 1500
     :param min_saccade_duration: the minimum duration of a saccade (ms), default is 6 ms
     :param saccade_initial_velocity_threshold: the initial velocity threshold for saccade detection (deg/s), default is 300
@@ -1593,14 +1595,14 @@ class REMoDNaVDetector(BaseDetector):
 
     _SAMPLE_COUNT_DURATIONS = (
         "min_saccade_duration_ms", "min_inter_saccade_duration_ms", "max_pso_duration_ms",
-        "min_fixation_duration_ms", "min_smooth_pursuit_duration_ms",
+        "min_fixation_duration_ms", "min_smooth_pursuit_duration_ms", "saccade_context_window_duration_ms",
     )
     _MAX_VALIDATED_LOWPASS_RATIO = 0.012  # 2 * lowpass cutoff / sr below this is outside the validated range
 
     def _check_sampling_rate(self) -> None:
         """
         remodnav converts each duration to samples with `int(seconds * sr)` and only logs a warning when a count is
-        0; such rates are refused. Above ~650 Hz (at the default 4 Hz low-pass) a warning is issued instead: remodnav's
+        0; such rates are refused. Above ~667 Hz (at the default 4 Hz low-pass) a warning is issued instead: remodnav's
         low-pass filter becomes ill-conditioned and reports spurious smooth pursuit (an upstream issue).
         """
         zero = [
@@ -1687,7 +1689,9 @@ class REMoDNaVDetector(BaseDetector):
                 dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
             )
         except ValueError as err:
-            raise_if_edge_nan(err, "REMoDNaVDetector", x, y, int(savgol_length_s * self.sr))  # see #35
+            # remodnav dilates NaN gaps by `dilate_nan` before filtering, so the edge window grows by that much (#35)
+            edge = int(savgol_length_s * self.sr) + int(self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND * self.sr)
+            raise_if_edge_nan(err, "REMoDNaVDetector", x, y, edge)
             raise
         detected_events = classifier(pp, classify_isp=True, sort_events=True)   # returns a list of dicts, each dict is a single gaze event
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)

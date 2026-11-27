@@ -27,6 +27,7 @@ def raise_if_edge_nan(err: ValueError, detector: str, x: np.ndarray, y: np.ndarr
     raise TrialEdgeNaNError(
         f"{detector}: the {window}-sample Savitzky-Golay window cannot be fitted at the trial's "
         f"{'start' if head else 'end'}: it holds {head + tail} missing (NaN) samples, e.g. a blink, within the first/"
-        f"last {window} samples. Trim the trial so it does not start or end in missing data. "
+        f"last {window} samples. No missing sample may lie within the first or last {window} samples of a trial "
+        f"under this scipy version: trim the trial accordingly. "
         f"See https://github.com/huji-hcnl/pEYES/issues/35"
     ) from err

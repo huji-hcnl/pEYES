@@ -296,7 +296,9 @@ class TestIDTDetector(unittest.TestCase):
         t, x, y = _make_trial(fixation_samples=150, num_saccades=0)
         x[:40] = np.nan
         y[:40] = np.nan
-        labels, _ = self._idt().detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN windows in line_dispersion, expected here
+            labels, _ = self._idt().detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertTrue(all(l == EventLabelEnum.BLINK for l in labels[:40]))
 
     def test_blink_in_unreached_tail_stays_blink(self):
@@ -744,6 +746,17 @@ class TestTrialEdgeNaN(unittest.TestCase):
             with self.assertRaises(TrialEdgeNaNError) as ctx:
                 det._detect_impl_inner(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertIs(ctx.exception.__cause__, original)
+
+    def test_remodnav_edge_window_includes_the_blink_dilation(self):
+        """ Guards R7: remodnav dilates NaN gaps by pad_blinks before filtering, so a NaN just past the window counts. """
+        t, x, y = _make_trial_at_rate(500.0, num_saccades=1)
+        x[12] = np.nan  # beyond the 9-sample window, within it once dilated by 5 samples (10 ms at 500 Hz)
+        det = REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=10, show_warnings=False)
+        det._sr = 500.0
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        with mock.patch.object(remodnav.EyegazeClassifier, "preproc", side_effect=ValueError(self._SCIPY_ERROR)):
+            with self.assertRaises(TrialEdgeNaNError):
+                det._detect_impl_inner(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
 
 
 class TestREMoDNaVEventsToLabels(unittest.TestCase):
