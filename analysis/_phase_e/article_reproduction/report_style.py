@@ -88,6 +88,7 @@ tbody tr:last-child td{border-bottom:0}
 td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 td.c,th.c{text-align:center}
 td small,.sub{display:block;font:400 11px/1.3 var(--sans);color:var(--faint);white-space:nowrap}
+h4.sub,p.sub{white-space:normal}
 td.n small{font-family:var(--mono)}
 table.wrap td small{white-space:normal}
 td .gt{font:500 11px/1 var(--mono);color:var(--muted);border:1px solid var(--rule);border-radius:3px;padding:1px 4px}
@@ -120,6 +121,7 @@ details > summary:focus-visible{outline:2px solid var(--pub);outline-offset:-2px
 details[open] > summary{border-bottom:1px solid var(--rule)}
 details > .inner{padding:4px 12px 12px}
 code,.mono{font-family:var(--mono);font-size:.92em}
+code,footer{overflow-wrap:anywhere}
 a{color:var(--pub)}
 dl.defs{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;font-size:13px;max-width:90ch}
 dl.defs dt{font-weight:600}dl.defs dd{margin:0;color:var(--muted)}
@@ -169,7 +171,7 @@ def th(text: str, cls: str = "") -> str:
 
 def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], bench: Sequence[float],
              bench_names: Sequence[str], width: int = 820, label_w: int = 250, row_h: int = 22) -> str:
-    """ One horizontal dumbbell per row: published code (blue) and corrected code (orange) on a shared axis, with the
+    """ One horizontal dumbbell per row: published code (blue) and v1.0 (orange) on a shared axis, with the
     Cohen-benchmark thresholds as dashed verticals. `rows` are {"label", "pub", "new"} (either value may be None). """
     top, bottom, right = 26, 26, 22
     height = top + row_h * len(rows) + bottom
@@ -204,7 +206,7 @@ def dumbbell(rows: List[dict], lo: float, hi: float, ticks: Sequence[float], ben
 
 ARM_LEGEND = (
     '<div class="legend"><span><i class="pub"></i>Published code, re-run</span>'
-    '<span><i class="new"></i>Corrected code</span></div>'
+    '<span><i class="new"></i>pEYES v1.0</span></div>'
 )
 
 DETECTOR_NAMES = {"ivt": "I-VT", "ivvt": "I-VVT", "idt": "I-DT", "idvt": "I-DVT", "engbert": "Engbert", "nh": "NH",
@@ -222,5 +224,5 @@ def arrow() -> str:
 
 
 def pair(pub: str, new: str) -> str:
-    """ A published-to-corrected value pair, colored by arm. """
+    """ A published-to-v1.0 value pair, colored by arm. """
     return f'<span class="pub">{pub}</span>{arrow()}<span class="new">{new}</span>'

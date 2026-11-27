@@ -127,3 +127,65 @@ def table2_combined_events() -> Optional[int]:
         if tokens[:2] == ["ALL", "BOTH"]:
             return int(float(tokens[-1]))
     return None
+
+
+def rerun_results() -> Optional[dict]:
+    """ provenance_results.json under FROZEN_P0_DIR: the frozen re-runs of the two code states ("early", "late") and the blink counts ("blinks"). """
+    from analysis._phase_e.article_reproduction.lund2013_helpers import FROZEN_P0_DIR
+    path = os.path.join(FROZEN_P0_DIR, "provenance", "provenance_results.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def rerun_fig6_gap() -> Optional[float]:
+    """ The largest absolute difference between the pooled saccade d' medians of the figure's notebook output (EARLY) and of the frozen re-run
+    of that code state (500.0 Hz, REMoDNaV unfixed; provenance_results.json under FROZEN_P0_DIR); None if either is missing. """
+    notebook, results = fig6_pooled_medians(EARLY), rerun_results()
+    if notebook is None or results is None:
+        return None
+    rerun = results["early"]["pooled_saccade_dprime_median_onset_offset"]
+    return max(abs(rerun[gt][j] - notebook[gt][j]) for gt in ("RA", "MN") for j in (0, 1))
+
+
+def rerun_nh_saccade_dprime(state: str, threshold: int = 5) -> Optional[Dict[Tuple[str, str], float]]:
+    """ {(gt, boundary): median NH saccade d' at `threshold` samples} of the frozen re-run of the code state `state` ("early" or "late"; the
+    figure's per-detector dots); None if the re-run is missing. """
+    import pandas as pd
+    from analysis._phase_e.article_reproduction.lund2013_helpers import FROZEN_P0_DIR
+    path = os.path.join(FROZEN_P0_DIR, "provenance", f"rerun_{state}", "lund2013", "samples_channel", "saccade_sdt_metrics.pkl")
+    if not os.path.exists(path):
+        return None
+    frame = pd.read_pickle(path)
+    d_prime = frame.xs("d_prime", level="metric", axis=1)
+    return {(gt, boundary): float(d_prime.loc[(boundary, threshold)].xs(gt, level="gt").xs("nh", level="pred").median())
+            for gt in ("RA", "MN") for boundary in ("onset", "offset")}
+
+
+def fig6_nh_dots_from_earlier_state(dots: Dict[str, Dict[str, Dict[str, float]]], tolerance: float = 0.02, apart: float = 0.05) -> list:
+    """ The cells ((gt, boundary, published dot, early re-run, final code)) of NH's published Fig. 6 dots that match the re-run of the earlier code
+    state (within `tolerance`, the reading precision of a dot) and not the final code, which differs from that state by more than `apart`.
+    `dots` are the dots read off the published figure ({gt: {boundary: {detector: d'}}}); empty if the re-runs are missing. """
+    early, late = rerun_nh_saccade_dprime("early"), rerun_nh_saccade_dprime("late")
+    if early is None or late is None:
+        return []
+    return [(gt, boundary, dots[gt][boundary]["nh"], early[(gt, boundary)], late[(gt, boundary)])
+            for gt in ("RA", "MN") for boundary in ("onset", "offset")
+            if abs(early[(gt, boundary)] - late[(gt, boundary)]) > apart and abs(dots[gt][boundary]["nh"] - early[(gt, boundary)]) < tolerance
+            and abs(dots[gt][boundary]["nh"] - late[(gt, boundary)]) > apart]
+
+
+def fig6_nh_dots_text(dots: Dict[str, Dict[str, Dict[str, float]]]) -> str:
+    """ A sentence saying that NH's published Fig. 6 dots come from the earlier code state too, with the numbers; empty if they do not or cannot be told. """
+    cells = fig6_nh_dots_from_earlier_state(dots)
+    if not cells:
+        return ""
+    where = [f"GT {gt} {boundary}s" for gt, boundary, *_ in cells]
+    where_text = where[0] if len(where) == 1 else ", ".join(where[:-1]) + " and " + where[-1]
+
+    def series(i: int) -> str:
+        return " / ".join(f"{c[i]:.3f}" for c in cells)
+
+    return (f" NH's dots come from the earlier state too (the dots of {where_text}: published {series(2)}, the earlier state re-run {series(3)}, "
+            f"the final code {series(4)}).")
