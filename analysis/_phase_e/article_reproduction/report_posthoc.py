@@ -164,6 +164,11 @@ def validation_totals(results: Dict[str, dict]) -> dict:
             "contradictions": s(validation, "printed_inconsistent")}
 
 
+def _tied_for_first(ranks: Dict[str, float]) -> bool:
+    top = max(ranks.values())
+    return sum(1 for v in ranks.values() if round(v - top, 9) == 0) > 1
+
+
 def claim_counts(results: Dict[str, dict]) -> Dict[str, dict]:
     """ Per dataset: the Friedman tests in which Engbert has the highest mean rank, and those in which no detector is
     significantly ahead of Engbert, per arm and post-hoc procedure. """
@@ -172,6 +177,8 @@ def claim_counts(results: Dict[str, dict]) -> Dict[str, dict]:
         tests = results[ds]["engbert"]["tests"]
         out[ds] = {"n": len(tests),
                    "top": {arm: sum(t["arms"][arm]["leader"] == ph.ENGBERT for t in tests) for arm in ("pub", "new")},
+                   "top_tied": {arm: sum(t["arms"][arm]["leader"] == ph.ENGBERT and _tied_for_first(t["arms"][arm]["mean_ranks"]) for t in tests)
+                                for arm in ("pub", "new")},
                    **{procedure: {arm: sum(t["arms"][arm][procedure]["matched_or_outperforms_all"] for t in tests)
                                   for arm in ("pub", "new")} for procedure in ph.PROCEDURES}}
     return out
@@ -408,8 +415,8 @@ p = {fp(c["extreme"]["p_article"])} in the printed table, p = {fp(c["extreme"]["
 (<code>analysis/_phase_e/posthoc_corrected.py</code>, unit-tested; not applied to <code>analysis/statistics/</code>). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
 the article's procedure is its unchanged <code>posthoc_nemenyi</code> call, the correct one is <code>posthoc_nemenyi_friedman</code> run through the article's own statistics functions, which return
 the same Friedman statistics and p-values and differ only in the post-hoc matrices ({verified_text}).
-Recorded as finding A-17 in <code>docs/CODE_REVIEW.md</code>, in Phase E.</p>
-<p class="note"><b>Robustness.</b> Many recordings contain exact ties between detectors ({c["recordings_with_ties"]} of {c["recordings"]} recording-level score sets, for example I-VT and I-VVT when there is
+Recorded as finding A-17 in the project's local code review (<code>docs/CODE_REVIEW.md</code>, git-ignored and not in the repository).</p>
+<p class="note"><b>Robustness.</b> Many recordings contain exact ties between detectors ({c["recordings_with_ties"]} of {c["recordings"]} recording-level score sets in the published code, for example I-VT and I-VVT when there is
 no smooth pursuit) and scikit-posthocs' block-aware test does not correct for ties; adding Friedman's tie correction (own code, not in the library) changes the significance of
 {all_pub["tie_gain"] + all_pub["tie_loss"]} of the {all_pub["cells"]} published-code cells ({all_pub["tie_gain"]} gained, {all_pub["tie_loss"]} lost).{version_text}</p>
 {evidence_block(results)}"""
@@ -512,7 +519,9 @@ def claim_table(results: Dict[str, dict]) -> str:
     rows = []
     for ds in DATASETS:
         c = counts[ds]
-        cells = [pair(f'{c["top"]["pub"]} of {c["n"]}', f'{c["top"]["new"]} of {c["n"]}')]
+        tie_note = (f'<small>of which tied with another detector: {c["top_tied"]["pub"]} to {c["top_tied"]["new"]}</small>'
+                    if c["top_tied"]["pub"] or c["top_tied"]["new"] else "")
+        cells = [pair(f'{c["top"]["pub"]} of {c["n"]}', f'{c["top"]["new"]} of {c["n"]}') + tie_note]
         cells += [pair(f'{c[p]["pub"]} of {c["n"]}', f'{c[p]["new"]} of {c["n"]}') for p in ph.PROCEDURES]
         rows.append(f'<tr><td>{DATASET_LABEL[ds]}<small>{c["n"]} Friedman tests</small></td>'
                     + "".join(f'<td class="c">{x}</td>' for x in cells) + "</tr>")
@@ -642,7 +651,7 @@ def clear_flip_kinds(facts: dict) -> tuple:
     reversing = sum(1 for f in clear if f["kind"] == "reversed")
     changes = (["each Dunn flip changes whether two timing distributions differ"] if n_dunn else []) + (
         ["each Friedman flip changes whether two detectors score differently"] if friedman else [])
-    return (" ".join(parts), ("None of the clear flips changes which detector is better" if not reversing else f"{reversing} of the clear flips reverse which detector is better")
+    return (" ".join(parts), ("None of the clear Friedman flips changes which detector is better (direction is not computed for the Dunn flips)" if not reversing else f"{reversing} of the clear flips reverse which detector is better")
             + "; " + " and ".join(changes) + ".")
 
 
@@ -659,14 +668,14 @@ def section_flips(results: Dict[str, dict], facts: dict) -> str:
     description = clear_flip_description(facts)
     involves_split = (f" ({', '.join(f'{det_name(d)} in {involved[d]} of {len(clear)}' for d in (ph.ENGBERT, 'nh'))})" if facts["clear_engbert_or_nh"] else "")
     source_text, change_text = clear_flip_kinds(facts)
-    dunn_text = (f" Each Dunn test compares {n_lo:,} to {n_hi:,} matched timing errors (all seven detectors together) as if they were independent, so it can register "
+    dunn_text = (f" Each Dunn test compares {n_lo:,} to {n_hi:,} matched timing errors in the published code (all seven detectors together) as if they were independent, so it can register "
                  "boundary shifts of a fraction of a sample." if any(f["test"] != "Friedman" for f in clear) else "")
     return f"""
 <h3 id="flips">Pairwise cells that change significance<span class="ref">Appendices D3 to H4, I3 to I6, K4, K5</span></h3>
 <p class="note">Every pairwise cell of every post-hoc table (21 pairs per test), published code against v1.0, at p = 0.05. With the correct post-hoc tests
 (block-aware Nemenyi after Friedman, Dunn after Kruskal-Wallis) {total("correct", "sig_to_ns")} cells lose and {total("correct", "ns_to_sig")} gain significance
 ({total("correct", "sig_to_ns", "lund2013")} and {total("correct", "ns_to_sig", "lund2013")} on Lund2013, {total("correct", "sig_to_ns", "hfc")} and {total("correct", "ns_to_sig", "hfc")} on HFC, of
-{total("correct", "cells"):,}); {total("correct", "reversed")} reverse direction. With the article's Friedman post-hoc test the counts are {total("printed", "sig_to_ns")} and {total("printed", "ns_to_sig")}.</p>
+{total("correct", "cells"):,}); {total("correct", "reversed")} Friedman cells reverse direction (direction is not computed for the Dunn cells). With the article's Friedman post-hoc test the counts are {total("printed", "sig_to_ns")} and {total("printed", "ns_to_sig")}.</p>
 {flip_summary_table(results)}
 <div class="callout"><p><b>The flips come in two kinds.</b> In the Friedman post-hoc tables (agreement and sensitivity measures), {near_c} of the {total_c} flips with the correct test and
 {near_a} of the {total_a} with the article's are borderline: both p-values lie between 0.01 and 0.10, so a marker changes while the evidence hardly does.

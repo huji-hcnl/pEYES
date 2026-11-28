@@ -146,6 +146,8 @@ def fnum(x: Optional[float], digits: int = 2, sign: bool = False) -> str:
     if x is None or (isinstance(x, (float, np.floating)) and not np.isfinite(x)):
         return "n/a"
     text = f"{x:+.{digits}f}" if sign else f"{x:.{digits}f}"
+    if float(text) == 0:
+        text = text.lstrip("+-")
     return text.replace("-", "−")
 
 
