@@ -1032,10 +1032,11 @@ class NHDetector(BaseDetector):
 
         # detect start & end indices of saccades and PSOs:
         peak_threshold, onset_threshold = self._calculate_saccade_thresholds(v_copy)  # PT, OnT velocity thresholds
+        is_blink = np.asarray(labels) == EventLabelEnum.BLINK
         saccades_info = self._extract_saccade_info(
-            v_copy, peak_threshold, onset_threshold
+            v_copy, peak_threshold, onset_threshold, is_blink=is_blink
         )  # saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
-        psos_info = self._detect_psos(v_copy, saccades_info)  # saccade id -> (start_idx, end_idx, pso_type)
+        psos_info = self._detect_psos(v_copy, saccades_info, is_blink=is_blink)  # saccade id -> (start, end, type)
 
         # save and return results
         labels = self._classify_samples(
@@ -1223,7 +1224,8 @@ class NHDetector(BaseDetector):
         return pt, ont
 
     def _extract_saccade_info(
-            self, v: np.ndarray, pt: float, ont: float, min_peak_samples: int = 2
+            self, v: np.ndarray, pt: float, ont: float, min_peak_samples: int = 2,
+            is_blink: Optional[np.ndarray] = None,
     ) -> Dict[int, Tuple[int, int, int, float]]:
         """
         Detects saccades in the gaze data based on the angular velocity:
@@ -1233,12 +1235,15 @@ class NHDetector(BaseDetector):
         3. Find the 1st sample following each peak with velocity below the offset threshold (OfT) and is a local minimum.
            If the search reaches the end of the data without one, the offset is len(v), so with the end-exclusive span
            the last sample is a saccade sample (trial-end saccade).
+           A blink stops either search like a data edge does: the onset is the first sample after the blink, and the
+           offset is the blink's first sample (end-exclusive). Other NaN samples are crossed.
         4. Match each saccade peak-idx with its onset-idx, offset-idx and offset-threshold-velocity
 
         :param v: angular velocity of the gaze data
         :param pt: saccades' peak threshold velocity
         :param ont: saccades' onset threshold velocity
         :param min_peak_samples: minimum number of samples for a peak to be considered a saccade, otherwise ignored
+        :param is_blink: boolean array marking blink samples, which bound the onset and offset searches (optional)
         :return: dict mapping saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity); offset-idx
             is end-exclusive and can equal len(v) for a saccade cut off by the end of the data
         """
@@ -1251,9 +1256,10 @@ class NHDetector(BaseDetector):
         for chunk in chunks_above_pt:
             peak_idx: int = int(chunk[0])
             # find the onset of the saccade: the 1st local minimum preceding the peak with v<=OnT
-            onset_idx = self._find_local_minimum_index(v, peak_idx, ont, move_back=True)
-            if onset_idx is None:
-                onset_idx = 0   # trial edge: the saccade started at or before the first sample
+            first_idx, _ = self._blink_bounds(is_blink, peak_idx, len(v))
+            onset_idx = self._find_local_minimum_index(v[first_idx:], peak_idx - first_idx, ont, move_back=True)
+            # no minimum before the data start or a blink: the saccade starts at that boundary
+            onset_idx = first_idx if onset_idx is None else onset_idx + first_idx
             # calculate the offset threshold: OfT = a * OnT + b * OtT
             # note the locally adaptive term: OtT = mean(v) + 3 * std(v) for the min_fixation_samples before the onset
             window_start_idx = max(0, onset_idx - self.min_fixation_samples)
@@ -1265,15 +1271,19 @@ class NHDetector(BaseDetector):
                 offset_threshold = ont
             # save saccade info
             last_peak_idx: int = int(chunk[-1])
-            offset_idx = self._find_local_minimum_index(v, last_peak_idx, offset_threshold, move_back=False)
+            _, end_bound_idx = self._blink_bounds(is_blink, last_peak_idx, len(v))
+            offset_idx = self._find_local_minimum_index(
+                v[:end_bound_idx], last_peak_idx, offset_threshold, move_back=False
+            )
             if offset_idx is None:
-                offset_idx = len(v)     # trial edge: end-exclusive, so the last sample is part of the saccade
+                offset_idx = end_bound_idx  # data end or blink start: end-exclusive, so the last sample before it is in
             # keyed by the number of saccades kept, so keys stay contiguous (_detect_psos indexes them 0..N-1)
             saccades_info[len(saccades_info)] = (onset_idx, peak_idx, offset_idx, offset_threshold)
         return saccades_info
 
     def _detect_psos(
-            self, v: np.ndarray, saccade_info: Dict[int, Tuple[int, int, int, float]]
+            self, v: np.ndarray, saccade_info: Dict[int, Tuple[int, int, int, float]],
+            is_blink: Optional[np.ndarray] = None,
     ) -> Dict[int, Tuple[int, int, bool]]:
         """
         Detects PSOs in the gaze data based on the angular velocity:
@@ -1283,10 +1293,12 @@ class NHDetector(BaseDetector):
         3. Identify the end of the PSO - the first local velocity-minimum below the threshold after the last sample
               above it (D-31). If the data ends before such a minimum, the PSO ends at its last sample above it.
               A saccade whose offset is len(v) (cut off by the trial end) has an empty post-saccade window: no PSO.
+              A blink stops the search: the PSO then ends at the blink's first sample (end-exclusive).
         4. Ignore PSOs with amplitude exceeding the preceding saccade
 
         :param v: angular velocity of the gaze data
         :param saccade_info: dictionary of saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
+        :param is_blink: boolean array marking blink samples, which bound the PSO-end search (optional)
         :return: dict matching saccade id with PSO start-idx, end-idx and PSO type (high or low)
         """
         max_pso_samples = self._calc_num_samples(self._max_pso_duration, self.sr)
@@ -1330,9 +1342,12 @@ class NHDetector(BaseDetector):
                         end_idx = max([end_idx, last_offset_idx])
 
             # move forward from the last sample above the threshold to find the first local minimum
-            min_idx = self._find_local_minimum_index(v, end_idx, sac_offset_threshold, move_back=False)
+            _, end_bound_idx = self._blink_bounds(is_blink, end_idx, len(v))
+            min_idx = self._find_local_minimum_index(v[:end_bound_idx], end_idx, sac_offset_threshold, move_back=False)
             if min_idx is not None:
-                end_idx = min_idx   # no minimum before the end of the data: the PSO ends at its last sample above
+                end_idx = min_idx
+            elif end_bound_idx < len(v):
+                end_idx = end_bound_idx     # stopped by a blink; with the data end instead, the end stays as is
             if end_idx - start_idx > max_pso_samples:
                 # PSO is too long, ignore it
                 sac_id += 1
@@ -1389,6 +1404,19 @@ class NHDetector(BaseDetector):
         is_pso = labels == EventLabelEnum.PSO
         labels[~(is_noise | is_saccade | is_pso | is_blinks)] = EventLabelEnum.FIXATION
         return labels
+
+    @staticmethod
+    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
+        """
+        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
+        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
+        blinks do not bound the range.
+        """
+        if is_blink is None:
+            return 0, n
+        blinks = np.flatnonzero(is_blink)
+        before, after = blinks[blinks < idx], blinks[blinks >= idx]
+        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
 
     @staticmethod
     def _find_local_minimum_index(

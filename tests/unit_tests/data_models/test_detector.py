@@ -680,6 +680,60 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         self.assertEqual((21, 29, False), tuple(pso_info[0]))
 
 
+    # blink-bounded searches: a NaN is never a local minimum, so only the blink mask can stop a search
+    _NAN = np.nan
+    _AFTER_BLINK = np.array([14.0, 12.0, 10.0, 15.0, 14.0, _NAN, _NAN, _NAN, 120.0, 200.0, 300.0, 300.0, 200.0, 120.0,
+                             60.0, 15.0, 10.0, 14.0, 16.0, 15.0])
+    _BEFORE_BLINK = np.array([14.0, 12.0, 10.0, 15.0, 60.0, 200.0, 300.0, 300.0, 200.0, 120.0, _NAN, _NAN, 60.0, 15.0,
+                              10.0, 14.0, 16.0, 15.0])
+
+    @staticmethod
+    def _mask(n: int, blink: slice) -> np.ndarray:
+        mask = np.zeros(n, dtype=bool)
+        mask[blink] = True
+        return mask
+
+    def test_onset_search_stops_after_a_blink(self):
+        """ A peak preceded by a blink with no minimum between them starts at the first post-blink sample. """
+        v = self._AFTER_BLINK
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0, is_blink=self._mask(len(v), slice(5, 8)))
+        self.assertEqual((8, 10, 16), info[0][:3])
+
+    def test_blink_samples_stay_blink_after_the_bounded_saccade(self):
+        """ Blinks are never overwritten, and the saccade starts right after them. """
+        v, mask = self._AFTER_BLINK, self._mask(len(self._AFTER_BLINK), slice(5, 8))
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0, is_blink=mask)
+        labels = np.full(len(v), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        labels[mask] = EventLabelEnum.BLINK
+        out = NHDetector._classify_samples(labels, np.zeros(len(v), dtype=bool), info, {}, True)
+        self.assertTrue(all(out[5:8] == EventLabelEnum.BLINK))
+        self.assertTrue(all(out[8:16] == EventLabelEnum.SACCADE))
+        self.assertEqual(EventLabelEnum.FIXATION, out[4])
+
+    def test_offset_search_stops_at_a_blink(self):
+        """ A saccade running into a blink with no minimum before it ends at the blink's first sample. """
+        v = self._BEFORE_BLINK
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0, is_blink=self._mask(len(v), slice(10, 12)))
+        self.assertEqual((2, 6, 10), info[0][:3])
+
+    def test_short_non_blink_nan_gap_is_crossed_and_labelled_saccade(self):
+        """ Without a blink mask the same NaN gap is crossed: the saccade spans it and its samples are SACCADE. """
+        v = self._AFTER_BLINK
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0, is_blink=np.zeros(len(v), dtype=bool))
+        self.assertEqual(2, info[0][0])
+        self.assertTrue(self._saccade_mask(v)[5:8].all())
+
+    def test_pso_end_search_stops_at_a_blink(self):
+        """ The PSO ends at the blink's first sample instead of a later minimum behind the blink. """
+        v = np.full(60, 10.0)
+        v[10:20] = 300.0
+        v[21:29] = [10.0, 60.0, 70.0, np.nan, np.nan, 20.0, 5.0, 20.0]
+        info = {0: (10, 15, 20, 50.0)}
+        blink = self._mask(len(v), slice(24, 26))
+        self.assertEqual((21, 24, False), tuple(self._nh()._detect_psos(v, info, is_blink=blink)[0]))
+        self.assertEqual(27, self._nh()._detect_psos(v, info)[0][1])
+
+
 class TestREMoDNaVDetector(unittest.TestCase):
     """
     Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions. The trial carries
