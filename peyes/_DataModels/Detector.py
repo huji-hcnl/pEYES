@@ -1276,7 +1276,9 @@ class NHDetector(BaseDetector):
         1. Determine what velocity threshold to use for PSO detection (depending on value of self._detect_high_psos)
         2. Check if a window of length min fixation duration, succeeding each saccade, has samples above AND below the
               threshold. If so, there is a PSO.
-        3. Identify the end of the PSO - the first local velocity-minimum after the last sample above the threshold
+        3. Identify the end of the PSO - the first local velocity-minimum below the threshold after the last sample
+              above it (D-31). If the data ends before such a minimum, the PSO ends at its last sample above it.
+              A saccade whose offset is len(v) (cut off by the trial end) has an empty post-saccade window: no PSO.
         4. Ignore PSOs with amplitude exceeding the preceding saccade
 
         :param v: angular velocity of the gaze data
@@ -1324,11 +1326,9 @@ class NHDetector(BaseDetector):
                         end_idx = max([end_idx, last_offset_idx])
 
             # move forward from the last sample above the threshold to find the first local minimum
-            window = v[end_idx: len(v)]
-            min_idx_in_window = self._find_local_minimum_index(window, 0, sac_offset_threshold, move_back=False)
-            if min_idx_in_window is None:
-                min_idx_in_window = 0  # the search never tests index 0, so this is always 0 (keeps current behaviour)
-            end_idx += min_idx_in_window
+            min_idx = self._find_local_minimum_index(v, end_idx, sac_offset_threshold, move_back=False)
+            if min_idx is not None:
+                end_idx = min_idx   # no minimum before the end of the data: the PSO ends at its last sample above
             if end_idx - start_idx > max_pso_samples:
                 # PSO is too long, ignore it
                 sac_id += 1

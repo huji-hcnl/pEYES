@@ -627,6 +627,24 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         self.assertEqual({0}, set(self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0).keys()))
 
 
+    def test_pso_ends_at_the_first_local_minimum_after_the_last_sample_above_threshold(self):
+        """ Guards D-31: the PSO end is the later local minimum (25), not the last above-threshold sample (23). """
+        v = np.full(60, 10.0)
+        v[10:20] = 300.0
+        v[21], v[22], v[23], v[24], v[25], v[26] = 10.0, 60.0, 70.0, 40.0, 20.0, 30.0
+        pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0)})
+        self.assertEqual((21, 25, False), tuple(pso_info[0]))
+
+    def test_pso_without_a_later_minimum_keeps_its_last_above_threshold_end(self):
+        """ Guards D-31: if the data ends before any minimum below the threshold, the PSO ends where it did before. """
+        v = np.full(30, 10.0)
+        v[10:20] = 300.0
+        v[21], v[22], v[23], v[24] = 10.0, 60.0, 70.0, 80.0
+        v[25:] = np.linspace(75.0, 55.0, 5)
+        pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0)})
+        self.assertEqual((21, 29, False), tuple(pso_info[0]))
+
+
 class TestREMoDNaVDetector(unittest.TestCase):
     """
     Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions. The trial carries
