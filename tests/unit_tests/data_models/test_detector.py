@@ -743,6 +743,18 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         self.assertEqual({}, self._nh()._detect_psos(v, info, is_blink=blink))
         self.assertIn(0, self._nh()._detect_psos(v, info))
 
+    def test_nan_velocity_samples_outside_events_are_undefined(self):
+        """ NaN-velocity samples no saccade or PSO spans stay UNDEFINED (not FIXATION); inside a saccade they are SACCADE. """
+        n = 30
+        is_nan_v = self._mask(n, slice(3, 5)) | self._mask(n, slice(12, 13))
+        labels = NHDetector._classify_samples(
+            np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8), np.zeros(n, dtype=bool), {0: (10, 11, 15, 50.0)}, {},
+            True, is_nan_velocity=is_nan_v,
+        )
+        self.assertTrue(np.all(labels[3:5] == EventLabelEnum.UNDEFINED))
+        self.assertEqual(EventLabelEnum.SACCADE, labels[12])
+        self.assertTrue(np.all(labels[[0, 1, 2, 5, 9, 15, 29]] == EventLabelEnum.FIXATION))
+
     def test_onset_right_after_a_blink_raises_no_numpy_warning(self):
         """ An onset at the first post-blink sample has an all-NaN OtT window: fall back to OnT without warnings. """
         v = np.full(40, 10.0)

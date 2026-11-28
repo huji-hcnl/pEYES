@@ -1040,7 +1040,7 @@ class NHDetector(BaseDetector):
 
         # save and return results
         labels = self._classify_samples(
-            labels, is_noise, saccades_info, psos_info, self._allow_high_psos
+            labels, is_noise, saccades_info, psos_info, self._allow_high_psos, is_nan_velocity=np.isnan(v)
         )
         self._metadata.update({
             f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_deg": peak_threshold,
@@ -1374,10 +1374,13 @@ class NHDetector(BaseDetector):
             saccade_info: Dict[int, Tuple[int, int, int, float]],
             pso_info: Dict[int, Tuple[int, int, bool]],
             allow_high_psos: bool,
+            is_nan_velocity: Optional[np.ndarray] = None,
     ) -> (np.ndarray, np.ndarray):
         """
         Classifies each sample as either noise, saccade, PSO, fixation or blink. Samples that are not classified as
-        noise, blink, saccade or PSO are considered fixations.
+        noise, blink, saccade or PSO are considered fixations, except samples whose velocity is NaN (missing gaze, or
+        valid gaze next to missing samples or the data edge, where the filter cannot compute a velocity): those keep
+        their incoming label (UNDEFINED) unless a saccade or PSO spans them.
 
         If we allow high PSOs we override the saccade classification when a high PSO was also detected (i.e. we consider
         a saccade immediately following a previous saccade as high-PSO).
@@ -1387,9 +1390,12 @@ class NHDetector(BaseDetector):
         :param is_noise: boolean array indicating noise samples
         :param saccade_info: dict of saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
         :param pso_info: dict of saccade -> (PSO start-idx, PSO end-idx and PSO type (high or low))
+        :param is_nan_velocity: boolean array of samples with NaN velocity (default: None, i.e. none)
         :return: array of classified samples
         """
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
+        if is_nan_velocity is None:
+            is_nan_velocity = np.zeros(len(labels), dtype=bool)
         is_blinks = labels == EventLabelEnum.BLINK  # snapshot before the writes: blinks are never overwritten
         for val in saccade_info.values():
             onset_idx, _, offset_idx, _ = val
@@ -1405,7 +1411,7 @@ class NHDetector(BaseDetector):
 
         is_saccade = labels == EventLabelEnum.SACCADE
         is_pso = labels == EventLabelEnum.PSO
-        labels[~(is_noise | is_saccade | is_pso | is_blinks)] = EventLabelEnum.FIXATION
+        labels[~(is_noise | is_saccade | is_pso | is_blinks | is_nan_velocity)] = EventLabelEnum.FIXATION
         return labels
 
     @staticmethod
