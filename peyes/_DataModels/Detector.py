@@ -1656,6 +1656,28 @@ class REMoDNaVDetector(BaseDetector):
         finally:
             lgr.setLevel(previous_level)        # do not leave the level raised process-wide
 
+    def _warn_if_nan_is_not_dilated(self, x: np.ndarray, y: np.ndarray) -> None:
+        """
+        remodnav converts `dilate_nan` to int(dilate_nan * sr) samples and, when that is 0, still dilates the NaN mask
+        to convergence (binary_dilation with iterations=0). In a trial with any NaN its median-velocity first pass then
+        never fires (an upstream remodnav issue). The values are left as remodnav computes them; this only warns.
+        """
+        if not self.show_warnings:
+            return
+        if int(self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND * self.sr) > 0:
+            return
+        if not (np.isnan(x).any() or np.isnan(y).any()):
+            return
+        min_pad_ms = cnst.MILLISECONDS_PER_SECOND / self.sr
+        warnings.warn(
+            f"REMoDNaVDetector at {self.sr} Hz with pad_blinks_ms={self.pad_blinks_ms} (under 1 sample) on a trial "
+            f"containing NaN samples: remodnav dilates the NaN mask without bound when its padding is 0 samples, so "
+            f"its median-velocity first pass is skipped for this trial. This is an upstream (remodnav) issue. Use a "
+            f"pad_blinks_ms of at least {min_pad_ms:.3g} ms (1 sample), ideally with a small margin (for example "
+            f"{1.1 * min_pad_ms:.3g} ms), to avoid it.",
+            RuntimeWarning, stacklevel=6,
+        )
+
     def _detect_impl_inner(
             self,
             t: np.ndarray,
@@ -1665,6 +1687,7 @@ class REMoDNaVDetector(BaseDetector):
             viewer_distance_cm: float,
             pixel_size_cm: float,
     ) -> np.ndarray:
+        self._warn_if_nan_is_not_dilated(x, y)
         classifier = remodnav.EyegazeClassifier(
             px2deg=pixels_to_visual_angle(1, viewer_distance_cm, pixel_size_cm, use_radians=False),
             sampling_rate=self.sr,

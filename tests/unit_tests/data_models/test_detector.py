@@ -750,6 +750,61 @@ class TestREMoDNaVSamplingRates(unittest.TestCase):
             silent._check_sampling_rate()
 
 
+class TestREMoDNaVUnpaddedNaNWarning(unittest.TestCase):
+    """ remodnav dilates NaN without bound when pad_blinks gives 0 samples; pEYES warns, values untouched. """
+
+    @staticmethod
+    def _call(pad_blinks_ms: float, has_nan: bool, show_warnings: bool = True, sr: float = 500.0) -> None:
+        det = REMoDNaVDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=pad_blinks_ms, show_warnings=show_warnings
+        )
+        det._sr = sr
+        x, y = np.full(100, 500.0), np.full(100, 500.0)
+        if has_nan:
+            x[50] = np.nan
+        det._warn_if_nan_is_not_dilated(x, y)
+
+    def test_warns_with_zero_pad_and_a_nan(self):
+        """ Guards the upstream-bug warning: pad 0 samples + NaN in the trial warns, naming the cause and the fix. """
+        with self.assertWarnsRegex(RuntimeWarning, r"upstream \(remodnav\).*at least 2 ms"):
+            self._call(pad_blinks_ms=0, has_nan=True)
+
+    def test_sub_sample_pad_also_warns(self):
+        """ Guards the truncation rule: 1.9 ms at 500 Hz is int(0.95) = 0 samples, so it warns like pad 0. """
+        with self.assertWarns(RuntimeWarning):
+            self._call(pad_blinks_ms=1.9, has_nan=True)
+
+    def test_no_warning_without_nan(self):
+        """ Guards the gating: a NaN-free trial is unaffected by the upstream bug, so it stays silent. """
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._call(pad_blinks_ms=0, has_nan=False)
+
+    def test_no_warning_with_a_one_sample_pad(self):
+        """ Guards the gating: a pad of at least 1 sample (2.2 ms at 500 Hz) avoids the bug, so no warning. """
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._call(pad_blinks_ms=2.2, has_nan=True)
+
+    def test_show_warnings_false_silences_it(self):
+        """ Guards the existing show_warnings contract for the new warning. """
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._call(pad_blinks_ms=0, has_nan=True, show_warnings=False)
+
+    def test_warning_fires_through_detect_impl_and_leaves_the_call_intact(self):
+        """ Guards the wiring: _detect_impl_inner emits the warning once, before remodnav runs (mocked here). """
+        t, x, y = _make_trial_at_rate(500.0, num_saccades=1)
+        x[40] = np.nan
+        det = REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        det._sr = 500.0
+        labels = np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        with mock.patch.object(remodnav.EyegazeClassifier, "preproc", side_effect=RuntimeError("stop")):
+            with self.assertWarns(RuntimeWarning):
+                with self.assertRaises(RuntimeError):
+                    det._detect_impl_inner(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+
+
 class TestTrialEdgeNaN(unittest.TestCase):
     """ #35: newer scipy refuses to fit a Savitzky-Golay edge over NaN; the filter is mocked to behave the same under any scipy. """
 
