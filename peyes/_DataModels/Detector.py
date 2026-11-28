@@ -1669,13 +1669,13 @@ class REMoDNaVDetector(BaseDetector):
         if not (np.isnan(x).any() or np.isnan(y).any()):
             return
         min_pad_ms = cnst.MILLISECONDS_PER_SECOND / self.sr
+        suggested_pad_ms = np.ceil(11 * min_pad_ms) / 10  # 1.1 samples, rounded up to 0.1 ms
         warnings.warn(
             f"REMoDNaVDetector at {self.sr} Hz with pad_blinks_ms={self.pad_blinks_ms} (under 1 sample) on a trial "
             f"containing NaN samples: remodnav dilates the NaN mask without bound when its padding is 0 samples, so "
             f"its median-velocity first pass is skipped for this trial. This is an upstream (remodnav) issue. Use a "
-            f"pad_blinks_ms of at least {min_pad_ms:.3g} ms (1 sample), ideally with a small margin (for example "
-            f"{1.1 * min_pad_ms:.3g} ms), to avoid it.",
-            RuntimeWarning, stacklevel=6,
+            f"pad_blinks_ms above {min_pad_ms:.4f} ms (1 sample), for example {suggested_pad_ms:g} ms, to avoid it.",
+            RuntimeWarning, stacklevel=5,
         )
 
     def _detect_impl_inner(

@@ -630,6 +630,11 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         core = core[drop_head: len(core) - drop_tail]
         return np.concatenate([np.full(n_before, 11.0) + (np.arange(n_before) % 2), core, np.full(n_after, 11.0) + (np.arange(n_after) % 2)])
 
+    def test_saccade_rising_from_the_trial_start_walks_back_to_onset_zero(self):
+        """ Guards D-35's backward walk: a ramp with no onset minimum before the peak reaches the data start, onset 0. """
+        v = np.concatenate([np.linspace(10, 300, 15), [9.0], np.tile([11.0, 10.0], 5)])
+        self.assertEqual({0: (0, 12, 15, 50.0)}, self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0))
+
     def test_saccade_cut_at_the_trial_start_is_marked_from_sample_zero(self):
         """ Guards D-35: a saccade whose onset lies before the data starts gets onset 0, like the same profile mid-trial. """
         cut = self._saccade_profile(0, 20, drop_head=len(self._PREFIX))
@@ -766,8 +771,14 @@ class TestREMoDNaVUnpaddedNaNWarning(unittest.TestCase):
 
     def test_warns_with_zero_pad_and_a_nan(self):
         """ Guards the upstream-bug warning: pad 0 samples + NaN in the trial warns, naming the cause and the fix. """
-        with self.assertWarnsRegex(RuntimeWarning, r"upstream \(remodnav\).*at least 2 ms"):
+        with self.assertWarnsRegex(RuntimeWarning, r"upstream \(remodnav\).*above 2\.0000 ms .*example 2\.2 ms"):
             self._call(pad_blinks_ms=0, has_nan=True)
+
+    def test_suggested_pad_avoids_the_bug_at_a_non_integer_rate(self):
+        """ Guards the message: at 499.9 Hz 2 ms is still 0 samples, so the suggested pad must be rounded up. """
+        with self.assertWarnsRegex(RuntimeWarning, r"example 2\.3 ms"):
+            self._call(pad_blinks_ms=0, has_nan=True, sr=499.9)
+        self.assertEqual(1, int(2.3 / 1000 * 499.9))
 
     def test_sub_sample_pad_also_warns(self):
         """ Guards the truncation rule: 1.9 ms at 500 Hz is int(0.95) = 0 samples, so it warns like pad 0. """
