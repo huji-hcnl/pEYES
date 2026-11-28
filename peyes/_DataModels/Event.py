@@ -267,7 +267,12 @@ class BaseEvent(ABC):
 
     @final
     def time_overlap(self, other: "BaseEvent", normalize: bool = True) -> float:
-        """  Calculates the time overlap between this event and another event, in milliseconds.  """
+        """
+        Calculates the time overlap between this event and another event.
+        With `normalize=True` (default) it is the overlap as a fraction of THIS event's duration (unitless, 0 to 1),
+        so it is not symmetric; with `normalize=False` it is the overlap in milliseconds. Returns 0 if either event
+        has no duration.
+        """
         if self.duration == 0 or other.duration == 0:
             return 0
         start_time = max(self.start_time, other.start_time)

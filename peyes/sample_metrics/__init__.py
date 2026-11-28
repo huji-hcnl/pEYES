@@ -29,9 +29,10 @@ def complement_nld(ground_truth: _EventLabelSequenceType, prediction: _EventLabe
     """
     Calculates the complement of normalized Levenshtein distance (1-NLD) between two sequences.
     Levenshtein distance is the number of edits required to transform one sequence into another, and its normalization
-    is with respect to the size of the GT (equivalent to the WER measure used in speech recognition). This normalization
-    may result in a value exceeding 1 if the predicted sequence is longer than the GT sequence, meaning the complement
-    (1-NLD) may be negative.
+    is with respect to the size of the GT (equivalent to the WER measure used in speech recognition). The two sequences
+    must have the same length, so the distance never exceeds the GT length: NLD is in [0, 1] and 1-NLD is in [0, 1]
+    (1 for identical sequences). NaN if the sequences are empty. Only unequal-length sequences, which this function
+    rejects, could push NLD above 1 and 1-NLD below 0.
     For more information on using 1-NLD in eye-tracking, see https://doi.org/10.3758/s13428-021-01763-7
     """
     return calculate(ground_truth, prediction, _cnst.COMPLEMENT_NLD_STR)[_cnst.COMPLEMENT_NLD_STR]

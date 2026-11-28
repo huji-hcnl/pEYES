@@ -20,7 +20,7 @@ def get_features(
         - 'amplitude': the difference in amplitude of the events (deg)
         - 'azimuth': the difference in azimuth of the events (deg)
         - 'center_pixel_distance': the distance between the center pixels of the events (deg)
-        - 'time_overlap': the overlap in time between the events (ms)
+        - 'time_overlap': the overlap in time between the events, as a fraction of the ground-truth event's duration
         - 'time_iou': the intersection over union in time between the events
         - 'time_l2': the L2 norm of time differences (onset, offset) between the events
     :param verbose: if True, display a progress bar while calculating the features
