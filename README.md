@@ -47,17 +47,18 @@ pip install -e .
 ```
 
 Upgrading? Read [CHANGELOG.md](CHANGELOG.md) first: 0.2.0 is a correctness release, and 1.0.0 deliberately changes
-values that the article reports (velocities, the I-VT/I-VVT thresholds, and the Engbert, NH, REMoDNaV and I-DT
+values that the article reports (velocities, the I-VT/I-VVT thresholds, and the Engbert, NH, REMoDNaV, I-DVT and I-DT
 detectors), so some fixes change values that earlier versions returned. Known issues, including any deferred fixes,
-are also tracked there and cross-referenced to GitHub issues. To reproduce the article's own numbers, install a
-version below 1.0 (`pip install "peyes<1"`).
+are also tracked there, cross-referenced to GitHub issues where one exists. To reproduce the article's analysis, install a
+version below 1.0 (`pip install "peyes<1"`); a few printed values come from earlier notebook states or are typos (see CHANGELOG).
 
 ## Usage
 This package is intended for scientific use, and is designed to be easy to use for anyone with basic python knowledge.  
-Most of the functions in this package are documented, and can be accessed by running:
+Most of the functions in this package are documented: use `help()` on a function or submodule, e.g.:
 ```python
 import peyes
-help(peyes)
+help(peyes.create_detector)
+help(peyes.event_metrics)
 ```
 For more detailed information, please refer to the user tutorials provided in the `docs` directory of this repository.
 
@@ -82,7 +83,8 @@ If you use this package in your research, please cite [Nir & Deouell (2026)](htt
 
 If you use a specific dataset or detection algorithm that is implemented in this package, please also cite the original
 authors of that dataset or detection algorithm. The datasets' licenses and detectors' citations can be found in their
-respective documentation (retrieved using the `dataset.load()` call).
+respective documentation (for datasets: `peyes.datasets.get_metadata("<dataset>")`; for detectors: the `documentation()` method,
+e.g. `peyes.create_detector(...).documentation()`).
 
 ## Acknowledgements
 We are grateful for the support of the [Center for Interdisciplinary Data Science Research (CIDR)](https://cidr.huji.ac.il/) at the
@@ -100,4 +102,4 @@ left open because fixing them changes reported values (angular velocities and th
 the Engbert, NH, REMoDNaV, I-DVT and I-DT detectors). Re-running the article's analysis with it changes none of the
 article's conclusions (no test changes significance, effect-size band or direction), but it does not reproduce the
 article's numbers; [CHANGELOG.md](CHANGELOG.md) lists every change and its effect on the published results. Use v0.1.0
-or a 0.2.x release to reproduce the article exactly.
+or a 0.2.x release to reproduce the article's analysis exactly (a few printed values come from earlier notebook states or are typos; see CHANGELOG).
