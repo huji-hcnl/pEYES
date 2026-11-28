@@ -8,13 +8,15 @@ pEYES is a Python package for quantitatively comparing eye-tracking event-detect
 algorithms against human-annotated ground truth. See [README.md](README.md) for the full description and citation.
 Published on PyPI as `peyes`; the article's behavior is described in [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
 **v1.0 deliberately changes article-facing values** (C-1, D-29, D-11, D-16, NH, REMoDNaV and, with D-30, I-DT's
-blinks; see `CHANGELOG.md`'s 1.0.0 section) without changing any conclusion of the article. The article's own numbers
-are reproduced bit-for-bit by v0.1.0 and v0.2.0 to v0.2.2 (`docs/CODE_REVIEW.md` §13 and §13b in the main checkout;
-the tag v0.2.2 predates D-10). From this tree the published arm is reproduced by the frozen caches under
-`PEYES_ANALYSIS_BASE_DIR`, the P0 commit `5905a8c` and `analysis/_phase_e/article_reproduction/published_detectors.py`
-(I-DT/I-DVT with D-10 undone). v1.0 equals the audited Phase E fixes plus D-30 exactly on all 133 recordings
+blinks; see `CHANGELOG.md`'s 1.0.0 section) without changing any conclusion of the article. The article's analysis pipeline
+is reproduced bit-for-bit (a few printed values, Fig. 6, Table 4 and Table 2's All/MN, come from earlier notebook states or
+are typos: CHANGELOG 1.0.0, A-18 to A-20) by v0.1.0 and v0.2.0 to v0.2.2 (`docs/CODE_REVIEW.md` §13 and §13b in the main checkout;
+the tag v0.2.2 predates D-10). From this tree the published arm is read from frozen caches under
+`PEYES_ANALYSIS_BASE_DIR`, produced at the P0 commit `5905a8c` with `analysis/_phase_e/article_reproduction/published_detectors.py`
+(I-DT/I-DVT with D-10 undone); this tree's `peyes` cannot recompute it. v1.0 equals the audited Phase E fixes plus D-30 exactly on all 133 recordings
 (63 Lund2013, 70 HFC): the parity gates of `analysis/_phase_e/port_parity` (dump, compare, compare_cache) pass, and
-the only labels that differ from the drop-in versions of those fixes are I-DT's blink samples (D-30). D-10 (I-DT's
+the only labels that differ from the drop-in versions of those fixes are I-DT's (D-30): 3,341 restored blink samples plus 28
+neighbouring samples on Lund2013 (17,154 plus 61 on HFC). D-10 (I-DT's
 trailing samples, 250 and 127 samples of I-DT and I-DVT on Lund2013) is part of v1.0 and has no meaningful effect on
 its own. Any further change to `peyes/` or `analysis/` that could affect a computed value must be checked against
 the frozen v1.0 report bundles (`output/phase_e/v1_release/<dataset>/report_bundle.pkl` under the Phase E base
@@ -24,18 +26,19 @@ tests do not cover this on their own (see T-2), and `tests/regression_tests/` is
 
 ## Environment & commands
 
-- Python 3.12 and 3.14 (per README); dependencies are pinned in [pyproject.toml](pyproject.toml).
+- Python 3.12 and 3.14 (per README); dependency ranges (floor and major-version cap) are declared in [pyproject.toml](pyproject.toml); the exact floor
+  pins are in `ci.yml`.
   `requires-python` itself has no upper bound - only the floor (3.12) is enforced.
 - Use the project's local venv at `C:\Users\nirjo\Documents\University\PhD\Projects\pEYES\.venv` for all Python
   commands in this repo (including from worktrees) — do not create a new venv or use a global/system Python.
-- Install (editable, dev): `pip install -e .`
+- Install (editable, dev): `pip install -e ".[dev]"` (add `analysis` to the extras for `analysis/`)
 - Run the whole test suite: `python -m unittest discover -s tests`
 - Run a single module by dotted path, e.g.: `python -m unittest tests.unit_tests.data_models.test_event`
 - Run a single test case/method: append `.ClassName` or `.ClassName.test_method` to the dotted path above, e.g.
-  `python -m unittest tests.unit_tests.utils.test_vector_utils.TestVectorUtils.test_some_method`
+  `python -m unittest tests.unit_tests.utils.test_vector_utils.TestVectorUtils.test_merge_chunks`
 - Tests use the stdlib `unittest` framework (`unittest.TestCase`), not pytest.
 - Lint with `ruff check peyes tests` (configured in [pyproject.toml](pyproject.toml)); CI in
-  [.github/workflows/ci.yml](.github/workflows/ci.yml) runs ruff plus the test suite on Python 3.12
+  [.github/workflows/ci.yml](.github/workflows/ci.yml) runs a ruff lint job (Python 3.12) and the test suite on Python 3.12
   (floor-pinned dependencies) and Python 3.14 (latest dependencies), on pushes to `main`/`dev`, pull requests, nightly
   and on manual dispatch; each test cell also writes a report-only coverage summary (no threshold) and uploads
   `coverage.xml`.
@@ -69,7 +72,7 @@ or matches.
   add a new algorithm there too when adding a detector class.
 - `peyes/_DataModels/Event.py` — `BaseEvent` (ABC) and its per-label subclasses (`FixationEvent`, `SaccadeEvent`,
   …), constructed via `BaseEvent.make`/`make_multiple` from a label + sample arrays.
-- `peyes/_DataModels/EventMatcher.py` — static matching strategies (first/last/max overlap, IoU, onset/offset
+- `peyes/_DataModels/EventMatcher.py`: static matching strategies (first/last/max/longest overlap, IoU, onset/offset
   difference, window-based, L2 timing, generic) between two event sequences; `peyes/_base/match.py::match` is the
   string-keyed dispatcher over these.
 - `peyes/_DataModels/DatasetLoader.py` — one loader class per built-in human-annotated dataset (Lund2013, IRF, HFC,
@@ -81,17 +84,18 @@ or matches.
 - Metrics packages (`event_metrics/`, `sample_metrics/`, `match_metrics/`, `alignment_metrics/`) each wrap a private
   `_get_features.py`/similar module with a `__init__.py` of thin, specifically-named public functions (e.g.
   `event_metrics.saccade_rate`, `match_metrics.time_iou`) — follow this wrap-and-re-export pattern when adding a
-  metric rather than exposing generic parametrized functions.
+  metric rather than exposing generic parametrized functions. (`alignment_metrics`, exposed as `peyes.channel_metrics`, instead
+  re-exports its private functions directly.)
 - `peyes/visualize/` — Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
   scarfplots, video export), re-exported as `peyes.visualization`.
 - `analysis/` and `docs/User Guide/` are not part of the installed package: `analysis/` holds the scripts/notebooks
-  that produced the article's figures and results (organized by dataset/experiment), and `docs/User Guide/` holds
+  that produced the article's figures and results (`_article_results`, by dataset/experiment) and the Phase E audit and
+  v1.0 reproduction tooling (`_phase_e`), and `docs/User Guide/` holds
   end-user tutorial notebooks.
 
 ## Git workflow
 
-This repo uses a `main` → `dev` → worktree-branch flow. Full details, including the exact command sequence for
-each stage, are in [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) — read it before merging, rebasing, or pushing
+This repo uses a worktree-branch → `dev` → `origin/dev` → `main` (via PR) flow. Full details for each stage are in [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md); read it before merging, rebasing, or pushing
 anything in this repo. Summary:
 
 - `main` is off limits except on an explicit, specific user instruction in the current session.
