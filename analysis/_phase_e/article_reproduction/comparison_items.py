@@ -30,6 +30,7 @@ and the item's text names it):
 """
 import math
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -85,6 +86,11 @@ def names(dets: Sequence[str]) -> str:
     return names_of([name(d) for d in dets])
 
 
+def half_up(x: float, digits: int = 1) -> str:
+    """ `x` rounded half up in decimal (binary floats print 0.95 as 0.9), as the article's table rounds. """
+    return fnum(float(Decimal(repr(round(x, 9))).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)), digits)
+
+
 def sg(x: float, digits: int = 2) -> str:
     return fnum(x, digits, True)
 
@@ -108,7 +114,7 @@ def values_text(a: float, b: float, digits: int = 2) -> str:
         shown = rel_change(round(a, d), round(b, d))
         if not np.isfinite(exact) or (np.isfinite(shown) and abs(shown - exact) < 1.0):
             break
-    return f"{a:.{d}f} to {b:.{d}f}"
+    return f"{a:.{d}f} to {b:.{d}f}".replace("-", "\u2212")
 
 
 def skipped_text(rows: Sequence[dict], measure: str) -> str:
@@ -116,7 +122,7 @@ def skipped_text(rows: Sequence[dict], measure: str) -> str:
     skipped = [r for r in rows if r.get("skipped")]
     if not skipped:
         return ""
-    cells = "; ".join(f"{owner(r['det'])}, {r['where']}: {r['values']}" for r in skipped)
+    cells = "; ".join(f"{owner(r['det'])}, {r['where']}: {r['values'].replace('-', chr(0x2212))}" for r in skipped)
     shown = measure.replace("'", "&prime;")
     return (f" Cell{'s' if len(skipped) > 1 else ''} with a published {shown} below {NEAR_ZERO[measure]:g} in absolute value "
             f"{'are' if len(skipped) > 1 else 'is'} left out of the percent changes ({cells}).")
@@ -315,8 +321,8 @@ def table2(bundle: dict) -> Item:
         last = r["stimulus"]
         values = [("subjects", f"{int(reg['subjects'])}", 0), ("sessions", f"{int(reg['sessions'])}", 0), ("samples", f"{int(reg['samples']):,}", 0),
                   ("events", f"{int(ev['n_events']):,}", 0)]
-        values += [(f"%labels {n}", fnum(v, 1), 1) for n, v in zip(("U/I", "FIX", "SAC", "PSO", "SP", "BLI"), reg["pct_labels"])]
-        values += [(f"%events {n}", fnum(v, 1), 1) for n, v in zip(("FIX", "SAC", "PSO", "SP", "BLI"), ev["pct_events"])]
+        values += [(f"%labels {n}", half_up(v, 1), 1) for n, v in zip(("U/I", "FIX", "SAC", "PSO", "SP", "BLI"), reg["pct_labels"])]
+        values += [(f"%events {n}", half_up(v, 1), 1) for n, v in zip(("FIX", "SAC", "PSO", "SP", "BLI"), ev["pct_events"])]
         rows.append(f'<tr class="{"sep" if first else ""}"><td>{first}</td><td>{esc(r["annotator"])}</td>'
                     + "".join(cell(mismatched, key, text, digits) for key, text, digits in values) + "</tr>")
         changes += [{"pct": rel_change(m["printed"], m["regenerated"]), "key": key, "stimulus": stim[r["stimulus"]], "annotator": r["annotator"],
@@ -337,7 +343,7 @@ def table2(bundle: dict) -> Item:
     changed = f"{len(changes)} of the {n_values} values differ from the published table. "
     if counts:
         changed += (f"The largest is the {top['key'][:-1]} count for {top['stimulus']} stimuli, {top['annotator']}: {top['printed']:,.0f} published, "
-                    f"{top['regenerated']:,.0f} regenerated. ")
+                    f"{top['regenerated']:,.0f} in v1.0. ")
     if percents:
         changed += f"The other {len(percents)} are percentages that differ by up to {max(abs(c['regenerated'] - c['printed']) for c in percents):.1f} points."
     others = [r for r in bundle["table2"]["rows"] if r["stimulus"] != "all" and r["annotator"] == top["annotator"]]
@@ -485,7 +491,7 @@ def table4(bundle: dict) -> Item:
                         else:
                             tds.append(f'<td class="n">{fnum(sb[j] + 0.0, 1)}{suffix}</td>')
                 rows.append(f'<tr class="{"human " if human else ""}{"sep" if i == 0 else ""}">' + "".join(tds) + "</tr>")
-        note = ('<p class="note">RTO and RTD in samples. Tinted cells differ from the published table; the small figure is the change '
+        note = ('<p class="note">RTO and RTD in samples. Cells with a small figure differ from the published table (the tint shows the size of the change); the small figure is the change '
                 '(points for hit rate, samples for RTO and RTD).</p>')
         return table(headers, rows, classes="t4", group_row=group_row) + note
 
@@ -581,9 +587,14 @@ def fig2(bundle: dict, numbers: dict) -> Item:
     swapped = {moved for _, moved, _ in order_changes}
     if order_changes and len(swapped) == 1 and len(next(iter(swapped))) == 2:
         pair_ = next(iter(swapped))
-        positions = sorted(order_changes[0][2].index(d) for d in pair_)
-        where = ("the bottom two" if positions == [len(DET) - 2, len(DET) - 1] else "the top two" if positions == [0, 1] else "two")
-        order += f", but only {where} ({names(sorted(pair_, key=DET.index))}) swap places."
+        by_where: Dict[str, List[str]] = {}
+        for label, _, before_order in order_changes:
+            positions = sorted(before_order.index(d) for d in pair_)
+            where = ("the bottom two" if positions == [len(DET) - 2, len(DET) - 1] else "the top two" if positions == [0, 1]
+                     else f"places {positions[0] + 1} and {positions[1] + 1}")
+            by_where.setdefault(where, []).append(label)
+        detail = by_where and (next(iter(by_where)) if len(by_where) == 1 else "; ".join(f"{w} for {names_of(ls)}" for w, ls in by_where.items()))
+        order += f", but only {names(sorted(pair_, key=DET.index))} swap places ({detail})."
     elif order_changes:
         order += "."
     changed = (f"Mean agreement changes by up to {pct_text(abs(top['pct']))} ({name(top['det'])}, {top['label']}: {top['values']}), "

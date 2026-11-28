@@ -53,6 +53,26 @@ def leader_of(res: Optional[dict]) -> Optional[str]:
     return rc.canon(max(ranks, key=ranks.get)) if ranks else None
 
 
+def leaders_of(res: Optional[dict]) -> List[str]:
+    """ Every detector sharing the highest mean rank (a tie gives more than one). """
+    ranks = (res or {}).get("mean_ranks")
+    if not ranks:
+        return []
+    top = max(ranks.values())
+    return [rc.canon(k) for k in ranks if round(ranks[k] - top, 9) == 0]
+
+
+def leader_label(res: Optional[dict]) -> str:
+    names = [det_name(d) for d in leaders_of(res)]
+    return f"{'/'.join(names)} (tie)" if len(names) > 1 else (names[0] if names else "n/a")
+
+
+def printed_precision(x: float) -> str:
+    """ A printed Table 3 value at the precision the article gives it (at most two decimals, trailing zeros dropped). """
+    text = fnum(x, 2)
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def bottom_of(res: Optional[dict]) -> Optional[str]:
     ranks = (res or {}).get("mean_ranks")
     return rc.canon(min(ranks, key=ranks.get)) if ranks else None
@@ -81,7 +101,8 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
     if row["test"] == "Friedman":
         sub = f"N={ref['n']} recordings, k={ref['k']}"
     elif row["test"] == "Kruskal-Wallis":
-        sub = f"n={ref['n']} matched events, k={ref['k']}"
+        n_text = f"{ref['n']}" if not new or new["n"] == ref["n"] else f"{ref['n']} {arrow()} {new['n']}"
+        sub = f"n={n_text} matched events, k={ref['k']}"
     else:
         sub = (f"N={ref['n']} pairs; medians {fnum(ref['median_onset'], 2)}/{fnum(ref['median_offset'], 2)}"
                f" {arrow()} {fnum((new or ref)['median_onset'], 2)}/{fnum((new or ref)['median_offset'], 2)}")
@@ -93,7 +114,11 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
 
     printed = row["published"]
     swapped = row["item"].startswith("Fig. 2") and row["measure_key"] in ("mcc", "complement_nld")
-    printed_td = (f'<td class="n">{fnum(printed, 1)}{"<small>columns swapped in Table 5</small>" if swapped else ""}</td>'
+    differs = (printed is not None and pub and row["test"] != "Friedman" and not swapped
+               and abs(round(printed, 1) - round(pub["stat"], 1)) > 0.15)
+    printed_note = ("<small>columns swapped in Table 5</small>" if swapped
+                    else "<small>differs from the re-run, see the reproduction section</small>" if differs else "")
+    printed_td = (f'<td class="n">{fnum(printed, 1)}{printed_note}</td>'
                   if printed is not None else '<td class="n">-</td>')
     delta = (new["stat"] - pub["stat"]) if (pub and new) else None
     effect_td = "<td class=\"n\">n/a</td>"
@@ -109,7 +134,7 @@ def omnibus_row_html(row: dict, with_item: bool = False, show_leader: bool = Tru
         if row["test"] == "Friedman" and pub and new:
             lp, ln = leader_of(pub), leader_of(new)
             kind = "warn" if lp != ln else ""
-            leader_td = f'<td class="c">{chip(det_name(lp), kind)}{arrow()}{chip(det_name(ln), kind)}</td>'
+            leader_td = f'<td class="c">{chip(leader_label(pub), kind)}{arrow()}{chip(leader_label(new), kind)}</td>'
         else:
             leader_td = '<td class="c">-</td>'
     item_td = ""
@@ -200,7 +225,7 @@ def section_table3(lund: dict) -> str:
         changed = abs(c["delta_pp"]) > 0.005
         rows.append(
             f'<tr><td>{"PSO" if c["event"] == "pso" else esc(c["event"].title())}</td><td>{names[c["criterion"]]}</td>'
-            f'<td class="n">{fnum(c["published"], 2)}</td>'
+            f'<td class="n">{printed_precision(c["published"])}</td>'
             f'<td class="n"><span class="pub">{fnum(c["shipped"], 2)}</span>'
             f'<small>{chip("reproduced", "ok") if c["reproduces_printed"] else chip("differs", "warn")}</small></td>'
             f'<td class="n"><span class="new">{fnum(c["corrected"], 2)}</span></td>'
@@ -381,7 +406,7 @@ def provenance_texts(printed_all_mn_events: Optional[float], fig6_dots: Optional
     and from the frozen re-runs of those two code states (provenance_results.json); an item whose source is missing is left without a cause. """
     out = {"table1_li": "", "table2_cause": "", "table4_cause": "", "fig6_li": ""}
     results = prov.rerun_results()
-    commits = ("<code>8ac46d5</code> (2025-05-13) changed the sampling-rate estimate, so that the 500 Hz recordings read 499.9 Hz instead of 500.0 Hz; "
+    commits = ("<code>8ac46d5</code> (2025-05-13) changed the sampling-rate estimate, so that the 500 Hz image recordings read 499.9 Hz instead of 500.0 Hz; "
                "<code>7836b89</code> (2025-06-18) fixed REMoDNaV's minimum saccade duration, which had been set to the fixation minimum (55 ms instead of 10 ms)")
     combined = prov.table2_combined_events()
     if combined is not None and printed_all_mn_events is not None and combined == printed_all_mn_events:
@@ -421,9 +446,9 @@ def provenance_texts(printed_all_mn_events: Optional[float], fig6_dots: Optional
 
         out["fig6_li"] = (
             "<li><b>Fig. 6 (and Appendix L3).</b> The published REMoDNaV panel and its pooled \"All Detectors\" dots come from an earlier code state than the "
-            f"rest of the article. The figure's notebook output has pooled saccade d' medians (onset / offset) of RA {pair_text(then['RA'])} and MN {pair_text(then['MN'])}; "
+            f"rest of the article. The figure's notebook output as committed before the final re-run (<code>15a4c9c</code>, 2025-06-17) has pooled saccade d' medians (onset / offset) of RA {pair_text(then['RA'])} and MN {pair_text(then['MN'])}; "
             f"the output of the final code is RA {pair_text(now['RA'])} and MN {pair_text(now['MN'])}, which is what the article's own Fig. 5 and Appendix L3 show. "
-            f"Re-running the earlier state (REMoDNaV's minimum saccade duration unfixed, the 500 Hz recordings read as 500.0 Hz) gives RA {pair_text(rerun['RA'])} and "
+            f"Re-running the earlier state (REMoDNaV's minimum saccade duration unfixed, the 500 Hz image recordings read as 500.0 Hz) gives RA {pair_text(rerun['RA'])} and "
             f"MN {pair_text(rerun['MN'])}, within {math.ceil(gap * 100) / 100:.2f} of the notebook output.{prov.fig6_nh_dots_text(fig6_dots) if fig6_dots else ''} {commits}.</li>")
     return out
 
@@ -557,7 +582,7 @@ stack; they are tiny ({kw_text}).</p>
 
 <h3>Printed article versus released code</h3>
 <p class="note">Each item was found by regenerating the number rather than reading it, and is independent of the fixes. Where the repository's history
-shows where a printed value comes from, the cause is given (recorded as A-18 to A-20 in <code>docs/CODE_REVIEW.md</code>).</p>
+shows where a printed value comes from, the cause is given (recorded as A-18 to A-20 in the project's local code review, <code>docs/CODE_REVIEW.md</code>, which is git-ignored and not in the repository).</p>
 <ul class="findings">
 <li><b>Appendix D2, Table 5: the MCC and 1-NLD columns are transposed.</b> The printed "MCC" values equal the authors' own notebook
 output for 1-NLD, and the printed "1-NLD" values equal its MCC output.</li></ul>
@@ -612,6 +637,13 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     friedman = [r for r in comparable if r["test"] == "Friedman"]
     bottom_changes = [r for r in friedman if bottom_of(r["arms"]["pub"]) != bottom_of(r["arms"]["new"])]
     focus = facts["focus"]
+    n_tie_start = sum(1 for r in friedman if leader_of(r["arms"]["pub"]) != leader_of(r["arms"]["new"]) and len(leaders_of(r["arms"]["pub"])) > 1)
+    tie_start_text = f"; {n_tie_start} of them start from a published tie for first" if n_tie_start else ""
+    not_top = [r for r in friedman if r["arms"]["pub"]["category"] != "large" or r["arms"]["new"]["category"] != "large"]
+    top_band_text = ("every Friedman test is" if not not_top else
+                     "all but " + ("one Friedman test (" if len(not_top) == 1 else f"{len(not_top)} Friedman tests (")
+                     + "; ".join(f'{DATASET_LABEL[r["dataset"]]}, {r["measure"]}, GT {r["gt"]}: {r["arms"]["pub"]["category"]} to {r["arms"]["new"]["category"]}' for r in not_top)
+                     + ") are")
 
     def top2(res: dict) -> set:
         return {rc.canon(k) for k in sorted(res["mean_ranks"], key=res["mean_ranks"].get, reverse=True)[:2]}
@@ -621,11 +653,19 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
         changed = [r for r in ds_rows if leader_of(r["arms"]["pub"]) != leader_of(r["arms"]["new"])]
         if not changed:
             return f"{DATASET_LABEL[dataset]}: none of {len(ds_rows)} Friedman tests changes its top-ranked detector."
-        pairs = Counter((det_name(leader_of(r["arms"]["pub"])), det_name(leader_of(r["arms"]["new"]))) for r in changed)
+        pairs = Counter((leader_label(r["arms"]["pub"]).replace(" (tie)", ", tied for first,"), leader_label(r["arms"]["new"])) for r in changed)
         pair_text = ", ".join(f"{a} to {b} in {n}" for (a, b), n in pairs.most_common())
         kept = all(top2(r["arms"]["pub"]) == top2(r["arms"]["new"]) for r in changed)
-        return (f"{DATASET_LABEL[dataset]}: {len(changed)} of {len(ds_rows)} Friedman tests change their top-ranked detector ({pair_text})"
-                + ("; in every one the same two detectors stay first and second and only their order reverses." if kept else "."))
+        n_tie = sum(1 for r in changed if len(leaders_of(r["arms"]["pub"])) > 1)
+        n_rev = len(changed) - n_tie
+        if not kept:
+            tail = "."
+        elif n_tie == 0:
+            tail = "; in every one the same two detectors stay first and second and only their order reverses."
+        else:
+            tail = (f"; in every one the same two detectors stay first and second: in {n_rev} their order reverses, "
+                    f"in {n_tie} a published tie for first is broken in the new leader's favour.")
+        return f"{DATASET_LABEL[dataset]}: {len(changed)} of {len(ds_rows)} Friedman tests change their top-ranked detector ({pair_text})" + tail
 
     lund_ranking, hfc_ranking = ranking_text("lund2013"), ranking_text("hfc")
     max_p, worst_row, worst_arm = max(((res["p"], r, arm) for r in comparable for arm, res in r["arms"].items()), key=lambda t: t[0])
@@ -685,7 +725,7 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
         ("Engbert", "D-16", "Axial velocity estimator deviated from Engbert and Kliegl's formula (different span and normaliser).", "all Engbert rows"),
         ("NH", "D-2, D-5, D-6, D-7, D-8", "Peak-threshold seeding used argmin instead of argmax (D-2); saccade and PSO spans overwrote blink labels (D-5); plus low-rate window, empty-slice and unbounded onset-search fixes (D-6, D-7, D-8).", "all NH rows"),
         ("REMoDNaV", "D-5, D-24", "Spans overwrote blink labels (D-5); label spans were written inclusively so consecutive events overlapped by a sample (D-24).", "all REMoDNaV rows"),
-        ("All detectors", "C-28 and loud failures", "The sampling-rate estimate is now robust to gaps, dropped samples and timestamp quantization and rounds to 0.1 Hz; it gives the same rate as before on every article recording, so it changes no article number. Unsupported sampling rates and the trial-edge NaN crash of newer scipy (NH) now stop with a clear error.", "none (no article number changes)"),
+        ("All detectors", "C-28 and loud failures", "The sampling-rate estimate is now robust to recording gaps and timestamp quantization (dropped samples still lower it) and rounds to 0.1 Hz; it gives the same rate as before on every article recording, so it changes no article number. Unsupported sampling rates and the trial-edge NaN crash of newer scipy (NH and REMoDNaV) now stop with a clear error.", "none (no article number changes)"),
         ("Event class", "C-1", "Event.velocities() and accelerations() used a nonlinear transform that saturates near 180 deg/s.", "Table 3 only (Fig. 1 and Table 2 are unaffected)"),
     ]
     fix_rows = "".join(f'<tr><td>{a}</td><td class="mono">{b}</td><td>{c}</td><td>{d}</td></tr>' for a, b, c, d in fixmap)
@@ -720,7 +760,8 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     clear_what = rp.clear_flip_description(facts)
     near_c, total_c = facts["borderline"]["block"]
     n_reversed = rp.flip_total(facts, "correct", "reversed")
-    reversals = "none reverses direction" if n_reversed == 0 else f"{n_reversed} reverse direction"
+    reversals = ("none of the Friedman cells reverses direction (direction is not computed for the Dunn cells)" if n_reversed == 0
+                 else f"{n_reversed} Friedman cells reverse direction (direction is not computed for the Dunn cells)")
     pc = facts["contrast"]["printed"]
     outcomes = facts["claim_outcomes"]
     n_stated = len(facts["claims_stated"])
@@ -734,21 +775,21 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     return f"""
 <section id="summary"><h2>What changed</h2>
 <p class="lede">Every in-scope result of the article was recomputed by the article's own analysis code, once with the detectors as published
-and once with pEYES v1.0, the released package ("v1.0"). This section lists what moved; the next section asks whether Engbert is really
-overtaken where another detector now ranks first, and the sections after it show each result side by side.</p>
+and once with pEYES v1.0 ("v1.0"). This section lists what moved; the next two sections show that the article's post-hoc test was the wrong one and ask whether Engbert is really
+overtaken where another detector now ranks first, and the sections after them show each result side by side.</p>
 <dl class="facts">
   <div><dt>Omnibus tests compared</dt><dd>{n_tests}<small>{n_lund} Lund2013 image, {n_hfc} HFC image</small></dd></div>
   <div><dt>Significance flips</dt><dd>{len(flips)}<small>omnibus, crossing p = 0.05</small></dd></div>
   <div><dt>Cohen category shifts</dt><dd>{len(shifts)}<small>Kendall's W, eta squared, rank-biserial r</small></dd></div>
   <div><dt>Direction changes</dt><dd>{len(signs)}<small>sign of the onset-offset effect</small></dd></div>
-  <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank</small></dd></div>
+  <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank{tie_start_text}</small></dd></div>
   <div><dt>Confirmed overtakes of Engbert</dt><dd>{len(facts["significant"])}<small>of {len(focus)}, by three pairwise tests</small></dd></div>
   <div><dt>Printed post-hoc cells the wrong test misjudges</dt><dd>{pc["ns_to_sig"]}<small>of {pc["cells"]}: not significant as printed, significant with the correct test; {pc["sig_to_ns"]} the other way</small></dd></div>
   <div><dt>Article statements changed by the correct test</dt><dd>{n_changed} of {n_stated}<small>{outcomes["only_correct"]} hold only with it, {outcomes["only_printed"]} only as printed</small></dd></div>
   <div><dt>Pairwise cells that flip between the arms</dt><dd>{n_flip}<small>of {n_cells:,}, with the correct post-hoc tests</small></dd></div>
   <div><dt>Matching cells at Cohen "small" or larger</dt><dd>{len(meaningful_cells)}<small>of {len(cells)} detector cells in Table 4 and Table 28</small></dd></div>
 </dl>
-<div class="callout {"ok" if none_changed else "warn"}"><p><b>{verdict}</b> {ctx_a} Effect sizes sit in the same Cohen band before and after ({cat_text}).</p></div>
+<div class="callout {"ok" if none_changed else "warn"}"><p><b>{verdict}</b> {ctx_a} Effect sizes sit in the same Cohen category before and after ({cat_text}).</p></div>
 <div class="callout warn"><p><b>The article ran the wrong post-hoc test after every Friedman test, and it understated significance.</b> The correct, block-aware test makes {pc["ns_to_sig"]} of {pc["cells"]}
 printed pairwise cells significant that the article prints as not significant, and none the other way; no significant result reverses direction. Of the {n_stated} statements the article makes on these
 tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with the correct test and {outcomes["only_printed"]} only as printed. Details in
@@ -765,9 +806,9 @@ the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a
 ({DATASET_LABEL[biggest_eff["dataset"]]}, {esc(biggest_eff["measure"])}, GT {biggest_eff["gt"]}, {EFFECT_LABEL[biggest_eff["arms"]["pub"]["effect_kind"]]}).</li>
 <li><b>The article's post-hoc test after every Friedman test was the wrong one.</b> The released code calls the independent-groups <code>posthoc_nemenyi</code> (a Kruskal-Wallis post-hoc), not the block-aware
 <code>posthoc_nemenyi_friedman</code> that the text describes as Tukey's HSD; the code path reproduces {vt["markers"]} of {vt["cells"]} printed markers, the block-aware test {vt["block_markers"]} of {vt["friedman_cells"]},
-and {vt["contradictions"]} printed cells contradict their own marker. With the right test, {pc["ns_to_sig"]} of the {pc["cells"]} printed Friedman pairwise cells ({rp.pct(pc["ns_to_sig"], pc["cells"])}) become significant and none loses
+and {vt["contradictions"]} printed cells contradict their own marker. With the correct test, {pc["ns_to_sig"]} of the {pc["cells"]} printed Friedman pairwise cells ({rp.pct(pc["ns_to_sig"], pc["cells"])}) become significant and none loses
 significance, {pc["tier_change"]} markers change level, and no significant result reverses (the order of {pc["order_flip"]} near-tied pairs differs). Of the {n_stated} statements the article makes on these tables, {outcomes["only_correct"]}
-hold only with the correct test and {outcomes["only_printed"]} only as printed. The fix is documented as A-17 (Phase E) and not applied to <code>analysis/statistics/</code>.</li>
+hold only with the correct test and {outcomes["only_printed"]} only as printed. The fix is recorded as finding A-17 in the project's local code review (<code>docs/CODE_REVIEW.md</code>, git-ignored and not in the repository); the corrected test is in <code>analysis/_phase_e/posthoc_corrected.py</code> and is not applied to <code>analysis/statistics/</code>.</li>
 <li><b>Who ranks first changes in {len(focus)} of {len(friedman)} Friedman tests, but no change is a significant overtake.</b> {lund_ranking}
 {hfc_ranking} Each pair was tested three ways (the correct block-aware Nemenyi test, the article's post-hoc test, a paired Wilcoxon test with Holm correction across the {len(focus)} pairs):
 none differs significantly (smallest adjusted p = {fnum(facts["smallest_holm"], 3)}); {n_eq} pairs are equivalent within &plusmn;{rp.REFERENCE} SD and {n_inc} are inconclusive at these sample sizes.
@@ -806,11 +847,11 @@ would no longer be true as written: "most (over 75%) [saccades] have a minimum v
 
 <h3>Scope and limits</h3>
 <ul class="findings">
-<li><b>Omnibus tests and every pairwise post-hoc cell</b> of the Friedman and Kruskal-Wallis tests were compared, with the correct post-hoc tests, at p = 0.05 (the article's tables also mark a marginal tier, p &lt; 0.075). Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks are not reproduced.</li>
+<li><b>Omnibus tests and every pairwise post-hoc cell</b> of the Friedman and Kruskal-Wallis tests were compared, with the correct post-hoc tests, at p = 0.05 (the article's tables also mark a marginal tier, p &lt;= 0.075). Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks are not reproduced.</li>
 <li><b>Equivalence needs a margin, and the margin is a choice.</b> &plusmn;{rp.REFERENCE} SD (Cohen's "medium") is a convention used to count equivalent pairs; the smallest margin each pair supports is reported so any other can be applied. With 10 recordings on HFC and 14 to 20 on Lund2013, pairwise tests have little power, and "not significant" is weak evidence of no difference.</li>
-<li><b>v1.0 is the released package.</b> Its detectors and events are plain <code>peyes.create_detector</code> and <code>create_events</code>, with no analysis-side substitutes; the published arm is the article's code, read from frozen caches. What is compared is the article's code against the package a user installs.</li>
-<li><b>Effect-size benchmarks are conventions,</b> not properties of the data: with 7 groups and 10 to 20 recordings, every Friedman test is in the top band both before and after, so category shifts are rare by construction. The change columns show the underlying numbers.</li>
-<li>Reproduced at <code>{esc(commit)}</code>. Pipelines ran under numpy 1.26.4, pandas 2.2.3, scipy 1.11.4 (the repository's floor pins); statistics were extracted with scipy 1.18.1 and scikit-posthocs 0.16.1, because the article's own statistics helpers need <code>nan_policy</code> support that 1.11.4 lacks (the post-hoc tables still reproduce the printed ones).</li>
+<li><b>v1.0 is the pEYES v1.0 package.</b> Its detectors and events are plain <code>peyes.create_detector</code> and <code>create_events</code>, with no analysis-side substitutes; the published arm is the article's code, read from frozen caches. What is compared is the article's code against the package a user installs.</li>
+<li><b>Effect-size benchmarks are conventions,</b> not properties of the data: with 7 groups and 10 to 20 recordings, {top_band_text} in the top category both before and after, so category shifts are rare by construction. The change columns show the underlying numbers.</li>
+<li>The pipelines ran at <code>983ccf7</code> and this report was built at <code>{esc(commit)}</code> (no value-changing difference between the two). They ran under numpy 1.26.4, pandas 2.2.3, scipy 1.11.4 (the repository's floor pins); statistics were extracted with scipy 1.18.1 and scikit-posthocs 0.16.1, because the article's own statistics helpers need <code>nan_policy</code> support that 1.11.4 lacks (the post-hoc tables still reproduce the printed ones).</li>
 </ul>
 </section>"""
 
@@ -871,13 +912,13 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
     method = """
 <section id="method"><h2>How this was computed</h2>
 <dl class="defs">
-<dt>Two arms</dt><dd><b>Published</b>: the article's code, which is v0.2.2's, that is the pre-v1.0 main line without D-10 (D-10 landed after the tag, on 2026-09-16; the arm was built with it undone, verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), read from frozen caches, so the arm reproduces what the article ran (see the reproduction section). <b>v1.0</b>: the released package, plain <code>peyes.create_detector</code> and <code>create_events</code> at the article's hyperparameters, so also with the corrected event velocities (C-1) wherever they can matter.</dd>
-<dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH stops with a clear error under current scipy on 3 of the 20 image recordings (#35).</dd>
+<dt>Two arms</dt><dd><b>Published</b>: the article's code, which is v0.2.2's, that is the pre-v1.0 main line without D-10 (D-10 landed after the tag, on 2026-09-16; the arm was built with it undone, verified to change exactly the 250 and 127 trailing samples that D-10's own commit reports on Lund2013), read from frozen caches, so the arm reproduces what the article ran (see the reproduction section). <b>v1.0</b>: the pEYES v1.0 package, plain <code>peyes.create_detector</code> and <code>create_events</code> at the article's hyperparameters, so also with the corrected event velocities (C-1) wherever they can matter.</dd>
+<dt>Pipeline</dt><dd>The article's own <code>analysis/process/full_pipeline.py</code> on the real datasets, all 63 Lund2013 recordings processed and the 20 image recordings analysed, all 70 HFC recordings processed and the 10 free-viewing ones analysed, exactly as the article's run scripts do. The floor-pinned dependency set is needed because NH stops with a clear error under current scipy on 3 of the 20 Lund2013 image recordings and on 1 of the 10 HFC free-viewing recordings (#35).</dd>
 <dt>Omnibus statistics</dt><dd>The article's own <code>analysis/statistics/</code> functions and notebook cells, unchanged: Friedman (7 detectors, recordings as blocks), Kruskal-Wallis on time differences truncated to 20 samples, one-sided Wilcoxon with the Pratt zero method. Nothing was re-implemented except the effect sizes, which are computed from the same matrices.</dd>
 <dt>Pairwise post-hoc tests</dt><dd>The correct tests are primary: the block-aware Nemenyi test (<code>posthoc_nemenyi_friedman</code>, detectors ranked within each recording) after each Friedman test, run through the article's own <code>_statistical_analysis</code> with only the post-hoc call swapped (<code>posthoc_corrected.py</code>), and Dunn's test with Bonferroni correction after each Kruskal-Wallis test (the article's own, correct as it stands). The article's procedure, <code>scikit_posthocs.posthoc_nemenyi</code> on the per-detector score lists (independent groups), is kept for comparison; it reproduces every printed marker. All p-values are scikit-posthocs'; my own code only cross-checks them, supplies the pooled ranks that define direction under the article's test, and adds Friedman's tie correction as a sensitivity check.</dd>
 <dt>Direct pair tests</dt><dd>For the tests whose top-ranked detector changes: a two-sided paired Wilcoxon signed-rank test (Pratt zeros) on the per-recording scores of Engbert and the rival, Holm-adjusted across those tests; the Hodges-Lehmann pseudo-median of the paired differences with its exact distribution-free 95% and 90% intervals (the set of shifts the signed-rank test does not reject, valid when the differences are symmetric about the shift, as the test assumes). Equivalence within a margin is two one-sided signed-rank tests at 5%, which is the same as the exact 90% interval lying inside the margin.</dd>
 <dt>Effect sizes</dt><dd>Kendall's W = Q / (N (k - 1)) with Cohen's 0.1 / 0.3 / 0.5; eta squared (H) = (H - k + 1) / (n - k) with 0.01 / 0.06 / 0.14; matched-pairs rank-biserial r from the same signed ranks with 0.1 / 0.3 / 0.5; Cohen's h for rate changes and Cohen's d (pooled SD) for RTO changes, both with 0.2 / 0.5 / 0.8.</dd>
-<dt>Flags</dt><dd>A <i>significance flip</i> is a change across p = 0.05. A <i>category shift</i> is a change of Cohen band for the effect size. A <i>direction change</i> is a sign change of the onset-offset effect. All are computed published to v1.0.</dd>
+<dt>Flags</dt><dd>A <i>significance flip</i> is a change across p = 0.05. A <i>category shift</i> is a change of Cohen category for the effect size. A <i>direction change</i> is a sign change of the onset-offset effect. All are computed published to v1.0.</dd>
 <dt>Checks</dt><dd>Kendall's W is computed from the very matrix the article's Friedman function received (its recomputed Q equals the function's Q in every row), the Wilcoxon T+ equals scipy's W in every row, the published arm is compared value by value with both the printed article and the authors' committed notebook output, and the published arm's post-hoc matrices are compared with all 798 printed pairwise cells. The exact Hodges-Lehmann interval is unit-tested against the set of shifts that scipy's exact signed-rank test does not reject.</dd>
 </dl>
 </section>"""
@@ -894,7 +935,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
     header = f"""
 <header class="top"><h1>{esc(TITLE)}</h1>
 <p>{esc(DESCRIPTION)}</p>
-<div class="meta"><span>{datetime.date.today().isoformat()}</span><span>peyes {esc(commit)}</span><span>Lund2013-image and HFC-image</span><span>7 detectors, 2 arms</span></div></header>"""
+<div class="meta"><span>{datetime.date.today().isoformat()}</span><span>pipelines 983ccf7, report {esc(commit)}</span><span>Lund2013-image and HFC-image</span><span>7 detectors, 2 arms</span></div></header>"""
 
     return (f'<title>{esc(TITLE)}</title><meta name="viewport" content="width=device-width, initial-scale=1">{FONTS_LINK}<style>{CSS}</style>'
             f'<div class="shell">{nav}<main>{header}{section_summary(bundles, results, commit)}{rp.section_posthoc(results, facts)}'
