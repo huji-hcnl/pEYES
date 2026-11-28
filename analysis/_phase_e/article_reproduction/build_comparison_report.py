@@ -1,6 +1,6 @@
 """
 Builds the mid-level comparison report: the six figures and four tables of the article's main text (Nir & Deouell, 2026), each
-as published (left, cropped from the article) and regenerated with the released package, "pEYES v1.0" (right), with a mark for
+as published (left, cropped from the article) and regenerated with the pEYES v1.0 package, "pEYES v1.0" (right), with a mark for
 how much changed against the published value, and what changed and why. One self-contained page.
 
 Inputs (all produced earlier, none recomputed here):
@@ -165,7 +165,7 @@ def item_section(item: ci.Item, figures_dir: str, published_dir: str) -> str:
                  f'<div class="plate">{zoom_img(os.path.join(published_dir, f"{key}.png"), f"{short(item)} as published in the article")}</div></div>')
     body = item.right_html if item.right_html is not None else (
         f'<div class="plate">{zoom_img(os.path.join(figures_dir, "new", f"{key}.png"), f"{short(item)} regenerated with pEYES v1.0")}</div>')
-    regenerated = f'<div class="pane new"><div class="cap">pEYES v1.0<small>the released package</small></div>{body}</div>'
+    regenerated = f'<div class="pane new"><div class="cap">pEYES v1.0<small>the pEYES v1.0 package</small></div>{body}</div>'
     read = ""
     if item.changed:
         read = (f'<div class="read"><div><h4>What changed</h4><p>{item.changed}</p></div>'
@@ -196,8 +196,8 @@ def about_section(items: List[ci.Item], bundle: dict, n_tests: int) -> str:
         ("Recordings", int(image["sessions"]), f"Lund2013 images, {int(image['samples']):,} samples"),
         ("Human raters", 2, "RA and MN"),
     ], "about")
-    terms = ('<dl class="defs terms"><dt>Published</dt><dd>a figure, table or value as it appears in the article</dd>'
-             '<dt>v1.0</dt><dd>the released pEYES v1.0 package, run as a user would run it (<code>create_detector</code>, <code>create_events</code>)</dd></dl>')
+    terms = ('<dl class="defs terms"><dt>Published</dt><dd>a figure, table or value as it appears in the article; for Fig. 1 to 5, whose numbers the article does not print, the value produced by the article&rsquo;s released code</dd>'
+             '<dt>v1.0</dt><dd>the pEYES v1.0 package, run as a user would run it (<code>create_detector</code>, <code>create_events</code>)</dd></dl>')
     measures = ('<dl class="defs terms"><dt>Relative change</dt><dd>counts (Table 2), event counts, medians of durations and amplitudes (Fig. 1), '
                 'agreement (Fig. 2), d&prime; (Fig. 4 to 6)</dd>'
                 '<dt>Percentage points</dt><dd>hit rates (Table 4), coverage (Table 3)</dd>'
@@ -221,7 +221,7 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
     counts = {mark: 0 for mark, _, _ in MARKS}
     for it in items:
         counts[it.verdict[0]] += 1
-    # the tests behind Fig. 2-6 (Lund2013): did any change significance, effect-size category or direction?
+    # the tests behind Fig. 2 to 6 (Lund2013): did any change significance, effect-size category or direction?
     behind = {"Fig. 2 / Appendix D2", "Table 4 / Fig. 3 / Appendix F2", "Fig. 4 / Appendix G2", "Fig. 5 / Appendix H2", "Fig. 6 / Appendix L3"}
     rows = [r for r in bundle["omnibus"] if r["item"] in behind and r["arms"].get("pub") and r["arms"].get("new")]
     flips = sum(1 for r in rows if r["flags"]["sig_flip"])
@@ -255,7 +255,7 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
     summary = f"""
 <section id="summary"><h2>What changed</h2>
 <div class="callout {"ok" if none_changed else "warn"}"><p><b>{"No conclusion drawn from these items changes." if none_changed else "Some conclusions change; see the items marked as a contradicting finding."}</b>
-{"No test behind Fig. 2-6 changes significance or the sign of an effect. " if none_changed else ""}What moves is detector-level: event counts, timing offsets, hit rates and
+{"No test behind Fig. 2 to 6 changes significance or the sign of an effect. " if none_changed else ""}Apart from Table 2, what moves is detector-level: event counts, event durations and amplitudes, agreement, timing offsets, hit rates and
 d&prime; of individual detectors, and the velocity coverage in Table 3.{methods}{outside_text}</p></div>
 {result_tiles}
 <h3>Item by item</h3>
