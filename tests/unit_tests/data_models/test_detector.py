@@ -733,6 +733,29 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         self.assertEqual((21, 24, False), tuple(self._nh()._detect_psos(v, info, is_blink=blink)[0]))
         self.assertEqual(27, self._nh()._detect_psos(v, info)[0][1])
 
+    def test_pso_window_is_bounded_by_a_blink(self):
+        """ A saccade ending at a blink start gets no PSO from samples behind the blink (as at the data end). """
+        v = np.full(60, 10.0)
+        v[10:20] = 300.0
+        v[23:29] = [10.0, 60.0, 70.0, 20.0, 5.0, 20.0]
+        info = {0: (10, 15, 20, 50.0)}
+        blink = self._mask(len(v), slice(20, 23))
+        self.assertEqual({}, self._nh()._detect_psos(v, info, is_blink=blink))
+        self.assertIn(0, self._nh()._detect_psos(v, info))
+
+    def test_onset_right_after_a_blink_raises_no_numpy_warning(self):
+        """ An onset at the first post-blink sample has an all-NaN OtT window: fall back to OnT without warnings. """
+        v = np.full(40, 10.0)
+        v[0:5] = np.nan
+        v[5:15] = np.linspace(20, 300, 10)
+        v[15] = 5.0
+        v[16:] = 10.0 + (np.arange(24) % 2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0, is_blink=self._mask(len(v), slice(0, 5)))
+        self.assertEqual(5, info[0][0])
+        self.assertEqual(50.0, info[0][3])
+
 
 class TestREMoDNaVDetector(unittest.TestCase):
     """

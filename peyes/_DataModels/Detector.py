@@ -1264,7 +1264,7 @@ class NHDetector(BaseDetector):
             # note the locally adaptive term: OtT = mean(v) + 3 * std(v) for the min_fixation_samples before the onset
             window_start_idx = max(0, onset_idx - self.min_fixation_samples)
             window_vel = v[window_start_idx: onset_idx]
-            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel) if len(window_vel) else np.nan
+            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel) if np.isfinite(window_vel).any() else np.nan
             if np.isfinite(ott) and ott < pt:
                 offset_threshold = self.alpha * ont + self.beta * ott
             else:
@@ -1315,7 +1315,10 @@ class NHDetector(BaseDetector):
         while sac_id < len(saccade_info):
             sac_onset_idx, sac_peak_idx, sac_offset_idx, sac_offset_threshold = saccade_info[sac_id]
             # if a window succeeding a saccade has samples above AND below the offset threshold, there is a PSO
-            start_idx, end_idx = 1 + sac_offset_idx, min([1 + sac_offset_idx + self.min_fixation_samples, len(v)])
+            # a blink bounds the window like the data end does (an offset at a blink start leaves it empty)
+            _, window_bound_idx = self._blink_bounds(is_blink, sac_offset_idx, len(v))
+            start_idx = 1 + sac_offset_idx
+            end_idx = min([1 + sac_offset_idx + self.min_fixation_samples, window_bound_idx])
             window = v[start_idx: end_idx]
             is_above, is_below = window > sac_offset_threshold, window < sac_offset_threshold
             if not (any(is_above) and any(is_below)):
