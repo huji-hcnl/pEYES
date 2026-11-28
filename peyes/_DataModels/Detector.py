@@ -1228,15 +1228,19 @@ class NHDetector(BaseDetector):
         """
         Detects saccades in the gaze data based on the angular velocity:
         1. Detect samples with velocity exceeding the saccade peak threshold (PT)
-        2. Find the 1st sample preceding each peak with velocity below the onset threshold (OnT) and is a local minimum
-        3. Find the 1st sample following each peak with velocity below the offset threshold (OfT) and is a local minimum
+        2. Find the 1st sample preceding each peak with velocity below the onset threshold (OnT) and is a local minimum.
+           If the search reaches the start of the data without one, the onset is sample 0 (trial-start saccade).
+        3. Find the 1st sample following each peak with velocity below the offset threshold (OfT) and is a local minimum.
+           If the search reaches the end of the data without one, the offset is len(v), so with the end-exclusive span
+           the last sample is a saccade sample (trial-end saccade).
         4. Match each saccade peak-idx with its onset-idx, offset-idx and offset-threshold-velocity
 
         :param v: angular velocity of the gaze data
         :param pt: saccades' peak threshold velocity
         :param ont: saccades' onset threshold velocity
         :param min_peak_samples: minimum number of samples for a peak to be considered a saccade, otherwise ignored
-        :return: dict mapping saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
+        :return: dict mapping saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity); offset-idx
+            is end-exclusive and can equal len(v) for a saccade cut off by the end of the data
         """
         is_above_pt = v > pt
         chunks_above_pt = [     # assume very short peaks are noise
@@ -1249,12 +1253,12 @@ class NHDetector(BaseDetector):
             # find the onset of the saccade: the 1st local minimum preceding the peak with v<=OnT
             onset_idx = self._find_local_minimum_index(v, peak_idx, ont, move_back=True)
             if onset_idx is None:
-                continue  # no verified onset before the start of the data: skip, don't fabricate one
+                onset_idx = 0   # trial edge: the saccade started at or before the first sample
             # calculate the offset threshold: OfT = a * OnT + b * OtT
             # note the locally adaptive term: OtT = mean(v) + 3 * std(v) for the min_fixation_samples before the onset
             window_start_idx = max(0, onset_idx - self.min_fixation_samples)
             window_vel = v[window_start_idx: onset_idx]
-            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel)
+            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel) if len(window_vel) else np.nan
             if np.isfinite(ott) and ott < pt:
                 offset_threshold = self.alpha * ont + self.beta * ott
             else:
@@ -1263,7 +1267,7 @@ class NHDetector(BaseDetector):
             last_peak_idx: int = int(chunk[-1])
             offset_idx = self._find_local_minimum_index(v, last_peak_idx, offset_threshold, move_back=False)
             if offset_idx is None:
-                continue  # no verified offset before the end of the data
+                offset_idx = len(v)     # trial edge: end-exclusive, so the last sample is part of the saccade
             # keyed by the number of saccades kept, so keys stay contiguous (_detect_psos indexes them 0..N-1)
             saccades_info[len(saccades_info)] = (onset_idx, peak_idx, offset_idx, offset_threshold)
         return saccades_info

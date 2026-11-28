@@ -612,20 +612,50 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         arr = np.array([10.0, 8.0, 3.0, 7.0, 9.0, 11.0, 13.0, 15.0])
         self.assertEqual(2, NHDetector._find_local_minimum_index(arr, idx=6, min_thresh=np.inf, move_back=True))
 
-    def test_saccade_without_a_verified_onset_is_dropped(self):
-        """ Guards D-8: a rising ramp has no onset minimum, so its saccade is skipped rather than set to index 0. """
-        v = np.concatenate([np.linspace(10, 300, 15), np.full(10, 10.0)])
-        self.assertEqual(0, len(self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)))
+    @classmethod
+    def _saccade_mask(cls, v: np.ndarray) -> np.ndarray:
+        info = cls._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)
+        labels = np.full(len(v), EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = NHDetector._classify_samples(labels, np.zeros(len(v), dtype=bool), info, {}, True)
+        return out == EventLabelEnum.SACCADE
 
-    def test_saccade_keys_stay_contiguous_after_a_skip(self):
-        """ Guards D-8: the surviving saccade is keyed 0 even though an earlier chunk was skipped. """
-        rng = np.random.default_rng(5)
-        rising = np.linspace(10, 300, 15)
-        dip = np.array([300.0, 300.0, 250.0, 150.0, 60.0, 20.0, 60.0, 150.0, 250.0, 300.0, 300.0])
-        tail = np.full(10, 10.0) + rng.normal(0, 0.5, size=10)
-        v = np.concatenate([rising, np.full(5, 10.0), dip, tail])
-        self.assertEqual({0}, set(self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0).keys()))
+    # prefix has a verified onset minimum (10); suffix has a verified offset minimum (10)
+    _PREFIX = np.array([14.0, 12.0, 10.0, 15.0, 60.0, 120.0, 200.0])
+    _PEAK = np.array([300.0, 300.0])
+    _SUFFIX = np.array([200.0, 120.0, 60.0, 15.0, 10.0, 14.0, 16.0, 15.0])
 
+    @classmethod
+    def _saccade_profile(cls, n_before: int, n_after: int, drop_head: int = 0, drop_tail: int = 0) -> np.ndarray:
+        core = np.concatenate([cls._PREFIX, cls._PEAK, cls._SUFFIX])
+        core = core[drop_head: len(core) - drop_tail]
+        return np.concatenate([np.full(n_before, 11.0) + (np.arange(n_before) % 2), core, np.full(n_after, 11.0) + (np.arange(n_after) % 2)])
+
+    def test_saccade_cut_at_the_trial_start_is_marked_from_sample_zero(self):
+        """ Guards D-35: a saccade whose onset lies before the data starts gets onset 0, like the same profile mid-trial. """
+        cut = self._saccade_profile(0, 20, drop_head=len(self._PREFIX))
+        mid = self._saccade_profile(20, 20)
+        mask_cut, mask_mid = self._saccade_mask(cut), self._saccade_mask(mid)
+        self.assertTrue(mask_cut[0])
+        peak = len(self._PREFIX) + 20   # peak index in `mid`
+        np.testing.assert_array_equal(mask_cut[: 30], mask_mid[peak: peak + 30])
+
+    def test_saccade_cut_at_the_trial_end_is_marked_to_the_last_sample(self):
+        """ Guards D-35: a saccade whose offset lies after the data ends reaches the last sample (end-exclusive span). """
+        cut = self._saccade_profile(20, 0, drop_tail=len(self._SUFFIX) - 1)
+        mid = self._saccade_profile(20, 20)
+        mask_cut, mask_mid = self._saccade_mask(cut), self._saccade_mask(mid)
+        self.assertTrue(mask_cut[-1])
+        np.testing.assert_array_equal(mask_cut[:-1], mask_mid[: len(cut) - 1])
+
+    def test_edge_saccades_raise_no_warning_and_give_no_pso(self):
+        """ Guards D-35: an empty OtT window (onset 0) and an offset of len(v) neither warn nor index out of range. """
+        v = np.concatenate([self._PEAK, self._SUFFIX[:3]])
+        nh = self._nh()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            info = nh._extract_saccade_info(v, pt=250.0, ont=50.0)
+            self.assertEqual({0: (0, 0, len(v), 50.0)}, info)
+            self.assertEqual({}, nh._detect_psos(v, info))
 
     def test_pso_ends_at_the_first_local_minimum_after_the_last_sample_above_threshold(self):
         """ Guards D-31: the PSO end is the later local minimum (25), not the last above-threshold sample (23). """
