@@ -100,6 +100,7 @@ publication, not just checked for "no conclusions changed").
 Version 1.0.0 deliberately **departs** from the article: it applies the code-review findings that earlier releases
 left open because fixing them changes reported values (angular velocities and the thresholds converted from them, and
 the Engbert, NH, REMoDNaV, I-DVT and I-DT detectors). Re-running the article's analysis with it changes none of the
-article's conclusions (no test changes significance, effect-size band or direction), but it does not reproduce the
+article's conclusions (no test changes significance, effect-size band or direction; on HFC, NH now ranks above Engbert in
+8 of 14 Friedman tests, but never significantly), but it does not reproduce the
 article's numbers; [CHANGELOG.md](CHANGELOG.md) lists every change and its effect on the published results. Use v0.1.0
 or a 0.2.x release to reproduce the article's analysis exactly (a few printed values come from earlier notebook states or are typos; see CHANGELOG).
