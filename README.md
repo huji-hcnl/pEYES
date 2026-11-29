@@ -63,9 +63,11 @@ help(peyes.event_metrics)
 For more detailed information, please refer to the user tutorials provided in the `docs` directory of this repository.
 
 ## Citation & License
-This package is distributed under the MIT License, but some of the datasets & detection algorithms that are implemented
-in this package are distributed under different licenses. Please refer to the documentation of the specific dataset or
-detection algorithm for more information.
+The pEYES package (`peyes/`, `tests/` and `docs/`) is distributed under the MIT License (see [LICENSE](LICENSE)).
+The `analysis/` directory (the scripts and notebooks behind the article) and the article itself are licensed under
+CC BY 4.0 (see [analysis/LICENSE](analysis/LICENSE); the article is open access under CC BY 4.0). Some of the datasets &
+detection algorithms that are implemented in this package are distributed under different licenses. Please refer to the
+documentation of the specific dataset or detection algorithm for more information.
 
 If you use this package in your research, please cite [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5):
 ```

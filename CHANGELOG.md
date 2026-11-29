@@ -33,6 +33,8 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
 
 ### Added
 
+- `LICENSE` (MIT, for the package) and `analysis/LICENSE` (CC BY 4.0, for the article's scripts and notebooks), and the
+  `license` field in `pyproject.toml`.
 - `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError`, both `ValueError` subclasses. The first is
   raised by `detect()` when a detector's durations give an unusable sample count at the data's sampling rate
   (`NHDetector` and `REMoDNaVDetector`); the second names the trial-edge NaN crash of [#35].
