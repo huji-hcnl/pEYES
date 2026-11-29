@@ -404,16 +404,22 @@ def engbert_analysis(rows: List[dict]) -> dict:
         focus.append(pair)
     adjusted = holm([f["arms"]["new"]["p_direct"] for f in focus]) if focus else []
     for pair, p_holm in zip(focus, adjusted):
-        pair["p_direct_holm_new"] = p_holm
         new = pair["arms"]["new"]
-        significant = [new["p_block"] < ALPHA, new["p_article"] < ALPHA, new["p_direct"] < ALPHA]
-        rival_ahead = new["rank_rival"] > new["rank_engbert"]
-        pair["rival_ahead_new"] = bool(rival_ahead)
-        pair["n_significant"] = int(sum(significant))
+        pair["rival_ahead_new"] = bool(new["rank_rival"] > new["rank_engbert"])
         pair["equivalent_at_reference"] = bool(new["equivalence_margin_sd"] <= REFERENCE_MARGIN_SD)
-        pair["verdict"] = ("no procedure significant" if not any(significant) else
-                           ("all three procedures significant" if all(significant) else "procedure-dependent"))
+        set_direct_holm(pair, p_holm)
     return {"tests": tests, "focus": focus, "alpha": ALPHA}
+
+
+def set_direct_holm(pair: dict, p_holm: float) -> None:
+    """ Stores the Holm-adjusted paired p-value and the significance verdict. Only multiplicity-corrected p-values count:
+    the two post-hoc procedures correct within their test, the paired Wilcoxon test is Holm-adjusted across the pairs. """
+    new = pair["arms"]["new"]
+    pair["p_direct_holm_new"] = p_holm
+    significant = [new["p_block"] < ALPHA, new["p_article"] < ALPHA, p_holm < ALPHA]
+    pair["n_significant"] = int(sum(significant))
+    pair["verdict"] = ("no procedure significant" if not any(significant) else
+                       ("all three procedures significant" if all(significant) else "procedure-dependent"))
 
 
 ########################################################################################################################

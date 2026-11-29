@@ -783,7 +783,7 @@ overtaken where another detector now ranks first, and the sections after them sh
   <div><dt>Cohen category shifts</dt><dd>{len(shifts)}<small>Kendall's W, eta squared, rank-biserial r</small></dd></div>
   <div><dt>Direction changes</dt><dd>{len(signs)}<small>sign of the onset-offset effect</small></dd></div>
   <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank{tie_start_text}</small></dd></div>
-  <div><dt>Confirmed overtakes of Engbert</dt><dd>{len(facts["significant"])}<small>of {len(focus)}, by three pairwise tests</small></dd></div>
+  <div><dt>Confirmed overtakes of Engbert</dt><dd>{len(facts["significant"])}<small>of {len(focus)}, by three pairwise tests corrected for multiple comparisons</small></dd></div>
   <div><dt>Printed post-hoc cells the wrong test misjudges</dt><dd>{pc["ns_to_sig"]}<small>of {pc["cells"]}: not significant as printed, significant with the correct test; {pc["sig_to_ns"]} the other way</small></dd></div>
   <div><dt>Article statements changed by the correct test</dt><dd>{n_changed} of {n_stated}<small>{outcomes["only_correct"]} hold only with it, {outcomes["only_printed"]} only as printed</small></dd></div>
   <div><dt>Pairwise cells that flip between the arms</dt><dd>{n_flip}<small>of {n_cells:,}, with the correct post-hoc tests</small></dd></div>
@@ -795,7 +795,7 @@ printed pairwise cells significant that the article prints as not significant, a
 tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with the correct test and {outcomes["only_printed"]} only as printed. Details in
 <a href="#posthoc-error">The article's post-hoc test was the wrong one</a>.</p></div>
 <div class="callout"><p><b>No overtake of Engbert is confirmed.</b> v1.0 changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests,
-but in none of them is the difference significant under the correct (block-aware) post-hoc test, the article's own test or a paired Wilcoxon test, and in {n_eq} of the {len(focus)}
+but in none of them is the difference significant under the correct (block-aware) post-hoc test, the article's own test or a paired Wilcoxon test Holm-corrected across the {len(focus)} pairs, and in {n_eq} of the {len(focus)}
 the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a href="#engbert">Is Engbert really overtaken?</a></p></div>
 
 <h3>Headline findings</h3>

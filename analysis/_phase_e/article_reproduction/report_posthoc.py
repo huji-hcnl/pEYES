@@ -40,7 +40,7 @@ def analyze_all(bundles: Dict[str, dict]) -> Dict[str, dict]:
     results = {ds: ph.analyze(ds, bundles[ds]["omnibus"]) for ds in DATASETS}
     focus = [f for ds in DATASETS for f in results[ds]["engbert"]["focus"]]
     for entry, adjusted in zip(focus, ph.holm([f["arms"]["new"]["p_direct"] for f in focus]) if focus else []):
-        entry["p_direct_holm_new"] = adjusted
+        ph.set_direct_holm(entry, adjusted)
     return results
 
 
