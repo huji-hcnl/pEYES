@@ -574,7 +574,12 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
     def _calculate_window_size_samples(self, t: np.ndarray) -> int:
         ws = self._calc_num_samples(self.window_duration_ms, self.sr)
         if ws < 2:
-            raise ValueError(f"window_duration={ws}ms is too short for the given sampling_rate={self.sr}Hz")
+            min_rate = 1000 * 1.5 / self.window_duration_ms
+            raise UnsupportedSamplingRateError(
+                f"{type(self).__name__} cannot run at {self.sr} Hz: window_duration_ms={self.window_duration_ms} gives "
+                f"a {ws}-sample window, but at least 2 samples are needed. Use data sampled at or above "
+                f"{min_rate:g} Hz or increase window_duration_ms."
+            )
         if ws >= len(t):
             raise ValueError(f"window_duration={ws}ms is too long for the given input data")
         return ws

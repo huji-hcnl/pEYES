@@ -273,6 +273,18 @@ class TestIDTDetector(unittest.TestCase):
         labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertIn(EventLabelEnum.SACCADE, labels)
 
+    def test_window_under_two_samples_raises_unsupported_sampling_rate(self):
+        """ Low-rate refusal is the typed error (still a ValueError) and names the minimum rate in Hz. """
+        det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=10.0)
+        t = np.arange(0, 400, 10.0)
+        x = np.full(len(t), 500.0)
+        with self.assertRaises(UnsupportedSamplingRateError) as ctx:
+            det.detect(t, x, x, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertIsInstance(ctx.exception, ValueError)
+        self.assertIn("150 Hz", str(ctx.exception))
+        self.assertIn("window_duration_ms=10.0", str(ctx.exception))
+        self.assertNotIn("ms is too short", str(ctx.exception))
+
     def test_rejects_non_positive_threshold(self):
         self.assertRaises(
             ValueError, IDTDetector, missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,

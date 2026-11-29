@@ -37,7 +37,8 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
   `license` field in `pyproject.toml`.
 - `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError`, both `ValueError` subclasses. The first is
   raised by `detect()` when a detector's durations give an unusable sample count at the data's sampling rate
-  (`NHDetector` and `REMoDNaVDetector`); the second names the trial-edge NaN crash of [#35].
+  (`NHDetector`, `REMoDNaVDetector`, and `IDTDetector`/`IDVTDetector` when `window_duration` is under 2 samples,
+  which was a plain `ValueError` whose message printed the sample count as milliseconds); the second names the trial-edge NaN crash of [#35].
 - `REMoDNaVDetector` runs at sampling rates it used to reject. `remodnav` raised whenever its Savitzky-Golay window,
   `int(0.019 * sr)` samples, was even, which is about half of all rates (250 Hz among them). The length handed to it
   is now chosen so that the window is the next odd count, with identical labels wherever `remodnav` already ran. It

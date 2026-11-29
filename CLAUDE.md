@@ -71,7 +71,8 @@ or matches.
 - `peyes/_DataModels/Detector.py` — `BaseDetector` (ABC) implements the shared `detect()` pipeline (blink detection
   → NaN-out blink samples → algorithm-specific `_detect_impl` → merge/drop short chunks → parse labels). `detect()` also calls a
   per-detector `_check_sampling_rate` hook right after estimating the rate; `NHDetector` and `REMoDNaVDetector` use it to raise
-  `peyes.UnsupportedSamplingRateError` (`peyes/_utils/errors.py`, with `TrialEdgeNaNError`). Each
+  `peyes.UnsupportedSamplingRateError` (`peyes/_utils/errors.py`, with `TrialEdgeNaNError`; I-DT and I-DVT raise it from their
+  window-size check). Each
   algorithm (IVT, IVVT, IDT, IDVT, Engbert, NH, REMoDNaV, …) is a subclass implementing `_detect_impl` and
   `get_default_params`. `peyes/_base/create.py::create_detector` is a string-keyed factory over these subclasses —
   add a new algorithm there too when adding a detector class.
