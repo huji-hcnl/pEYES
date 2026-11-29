@@ -3,6 +3,7 @@ output/
 analysis/output/
 docs/User Guide/data/
 docs/CODE_REVIEW.md
+docs/v1_audit/
 
 # Agent worktrees & local overrides
 .worktrees/
