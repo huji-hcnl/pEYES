@@ -1,7 +1,7 @@
 # Git workflow
 
-This document is the source of truth for how Claude Code should use git in this repository. It applies for the
-rest of the current session and to every future session, per [CLAUDE.md](../CLAUDE.md).
+This document is the source of truth for how coding agents should use git in this repository. It applies for the
+rest of the current session and to every future session, per [AGENTS.md](../AGENTS.md).
 
 ## Branches
 
