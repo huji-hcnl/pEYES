@@ -769,6 +769,39 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         self.assertEqual(50.0, info[0][3])
 
 
+class TestNHDetectorBlinkWiring(unittest.TestCase):
+    """ detect()-level check that _detect_impl passes the blink and NaN-velocity masks to the NH steps (D-40, D-41). """
+
+    @staticmethod
+    def _trial() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        rng = np.random.default_rng(0)
+        n, sr = 1200, 500.0
+        jump = visual_angle_to_pixels(8.0, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        tau = np.arange(1, 21) / 20
+        x = np.full(n, 500.0)
+        x[400:420] += jump * (10 * tau ** 3 - 15 * tau ** 4 + 6 * tau ** 5)
+        x[420:] += jump
+        x[700:720] += np.linspace(0, -jump, 21)[1:]
+        x[720:] -= jump
+        sigma = visual_angle_to_pixels(0.02, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        x, y = x + rng.normal(0, sigma, n), np.full(n, 500.0) + rng.normal(0, sigma, n)
+        for blink in (slice(300, 330), slice(722, 760)):  # inside a fixation; right after the second saccade
+            x[blink], y[blink] = np.nan, np.nan
+        return np.arange(n) * 1000 / sr, x, y
+
+    def test_blink_and_nan_velocity_masks_reach_the_nh_steps(self):
+        """ Guards the call site: dropping either mask in _detect_impl turns these samples FIXATION / SACCADE. """
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        labels, _ = det.detect(*self._trial(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        labels = np.asarray(labels, dtype=int)
+        self.assertTrue(np.all(labels[300:330] == EventLabelEnum.BLINK))
+        # valid gaze next to the blink has no computable velocity: UNDEFINED, not FIXATION (D-41)
+        self.assertTrue(np.all(labels[295:300] == EventLabelEnum.UNDEFINED))
+        self.assertTrue(np.all(labels[330:335] == EventLabelEnum.UNDEFINED))
+        # the saccade before the second blink ends at the blink; nothing behind it is SACCADE (D-40)
+        self.assertFalse(np.any(labels[760:768] == EventLabelEnum.SACCADE))
+
+
 class TestREMoDNaVDetector(unittest.TestCase):
     """
     Same disposition as TestNHDetector: broad sanity checks, not exact per-sample assertions. The trial carries

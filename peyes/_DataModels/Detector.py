@@ -1206,10 +1206,8 @@ class NHDetector(BaseDetector):
                 chunks_below_pt = [
                     ch for ch in get_chunk_indices(is_below_pt) if  is_below_pt[ch[0]] and len(ch) >= min_chunk_size
                 ]
-                # drop samples at the edges of each chunk to avoid contamination from saccades (D-1: at low
-                # sampling rates num_edge_sample_to_drop can be 0, which would otherwise empty every chunk):
-                if num_edge_sample_to_drop > 0:
-                    chunks_below_pt = [ch[num_edge_sample_to_drop: -num_edge_sample_to_drop] for ch in chunks_below_pt]
+                # drop samples at the edges of each chunk to avoid contamination from saccades:
+                chunks_below_pt = [ch[num_edge_sample_to_drop: -num_edge_sample_to_drop] for ch in chunks_below_pt]
                 if len(chunks_below_pt) > 0:
                     # concatenate the chunks to get the final boolean array:
                     is_below_pt = np.concatenate(chunks_below_pt)
