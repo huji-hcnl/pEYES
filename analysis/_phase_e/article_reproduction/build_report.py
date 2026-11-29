@@ -639,6 +639,9 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
     focus = facts["focus"]
     n_tie_start = sum(1 for r in friedman if leader_of(r["arms"]["pub"]) != leader_of(r["arms"]["new"]) and len(leaders_of(r["arms"]["pub"])) > 1)
     tie_start_text = f"; {n_tie_start} of them start from a published tie for first" if n_tie_start else ""
+    n_tie_end = sum(1 for r in friedman if leader_of(r["arms"]["pub"]) == leader_of(r["arms"]["new"])
+                    and len(leaders_of(r["arms"]["new"])) > 1 and set(leaders_of(r["arms"]["pub"])) != set(leaders_of(r["arms"]["new"])))
+    tie_end_text = f"; {n_tie_end} more end in a tie for first" if n_tie_end else ""
     not_top = [r for r in friedman if r["arms"]["pub"]["category"] != "large" or r["arms"]["new"]["category"] != "large"]
     top_band_text = ("every Friedman test is" if not not_top else
                      "all but " + ("one Friedman test (" if len(not_top) == 1 else f"{len(not_top)} Friedman tests (")
@@ -685,6 +688,8 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
         return f"{fnum(min(deltas), 1, True)} to {fnum(max(deltas), 1, True)} pp" if deltas else "n/a"
 
     eng_rto = [abs(c["arms"]["new"]["RTO"] - c["arms"]["pub"]["RTO"]) for c in cells if c["detector"] == "engbert"]
+    top_rto = max(cells, key=lambda c: abs(c["arms"]["new"]["RTO"] - c["arms"]["pub"]["RTO"]))
+    top_rto_delta = abs(top_rto["arms"]["new"]["RTO"] - top_rto["arms"]["pub"]["RTO"])
     biggest_q = max((r for r in comparable if r["test"] != "Wilcoxon signed-rank"),
                     key=lambda r: abs(r["arms"]["new"]["stat"] - r["arms"]["pub"]["stat"]))
     dq = biggest_q["arms"]["new"]["stat"] - biggest_q["arms"]["pub"]["stat"]
@@ -723,7 +728,7 @@ def section_summary(bundles: Dict[str, dict], results: Dict[str, dict], commit: 
         ("I-DT", "D-10, D-30", "Trailing samples of a trial were left unlabeled (D-10, which landed on the main line after tag v0.2.2, so the published arm, v0.2.2's code, does not have it). The window loop also relabeled every blink sample as fixation or saccade, so I-DT could not output blinks (D-30): v1.0 keeps the blink labels.", f"I-DT and I-DVT rows; Table 1's BLI mark for I-DT, now backed by {idt_blink_events} events instead of one; I-DT's Fig. 2 agreement rises"),
         ("I-DVT", "D-11, D-29 (+ D-10)", "Smooth-pursuit catch-all also swallowed NaN-velocity samples (D-11); its I-VT half uses the fixed threshold (D-29).", "all I-DVT rows"),
         ("Engbert", "D-16", "Axial velocity estimator deviated from Engbert and Kliegl's formula (different span and normaliser).", "all Engbert rows"),
-        ("NH", "D-2, D-5, D-6, D-7, D-8", "Peak-threshold seeding used argmin instead of argmax (D-2); saccade and PSO spans overwrote blink labels (D-5); plus low-rate window, empty-slice and unbounded onset-search fixes (D-6, D-7, D-8).", "all NH rows"),
+        ("NH", "D-2, D-5, D-6, D-7, D-8, D-31, D-35, D-40, D-41", "Peak-threshold seeding used argmin instead of argmax (D-2); saccade and PSO spans overwrote blink labels (D-5); plus low-rate window, empty-slice and unbounded onset-search fixes (D-6, D-7, D-8); the PSO-end search never ran (D-31); saccades at a trial edge got an unverified or truncated boundary (D-35); the boundary searches ran through blink samples (D-40); samples with no computable velocity were labeled fixation instead of UNDEFINED (D-41).", "all NH rows"),
         ("REMoDNaV", "D-5, D-24", "Spans overwrote blink labels (D-5); label spans were written inclusively so consecutive events overlapped by a sample (D-24).", "all REMoDNaV rows"),
         ("All detectors", "C-28 and loud failures", "The sampling-rate estimate is now robust to recording gaps and timestamp quantization (dropped samples still lower it) and rounds to 0.1 Hz; it gives the same rate as before on every article recording, so it changes no article number. Unsupported sampling rates and the trial-edge NaN crash of newer scipy (NH and REMoDNaV) now stop with a clear error.", "none (no article number changes)"),
         ("Event class", "C-1", "Event.velocities() and accelerations() used a nonlinear transform that saturates near 180 deg/s.", "Table 3 only (Fig. 1 and Table 2 are unaffected)"),
@@ -782,19 +787,19 @@ overtaken where another detector now ranks first, and the sections after them sh
   <div><dt>Significance flips</dt><dd>{len(flips)}<small>omnibus, crossing p = 0.05</small></dd></div>
   <div><dt>Cohen category shifts</dt><dd>{len(shifts)}<small>Kendall's W, eta squared, rank-biserial r</small></dd></div>
   <div><dt>Direction changes</dt><dd>{len(signs)}<small>sign of the onset-offset effect</small></dd></div>
-  <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank{tie_start_text}</small></dd></div>
+  <div><dt>Top-ranked detector changed</dt><dd>{len(focus)}<small>of {len(friedman)} Friedman tests, by mean rank{tie_start_text}{tie_end_text}</small></dd></div>
   <div><dt>Confirmed overtakes of Engbert</dt><dd>{len(facts["significant"])}<small>of {len(focus)}, by three pairwise tests corrected for multiple comparisons</small></dd></div>
   <div><dt>Printed post-hoc cells the wrong test misjudges</dt><dd>{pc["ns_to_sig"]}<small>of {pc["cells"]}: not significant as printed, significant with the correct test; {pc["sig_to_ns"]} the other way</small></dd></div>
   <div><dt>Article statements changed by the correct test</dt><dd>{n_changed} of {n_stated}<small>{outcomes["only_correct"]} hold only with it, {outcomes["only_printed"]} only as printed</small></dd></div>
   <div><dt>Pairwise cells that flip between the arms</dt><dd>{n_flip}<small>of {n_cells:,}, with the correct post-hoc tests</small></dd></div>
-  <div><dt>Matching cells at Cohen "small" or larger</dt><dd>{len(meaningful_cells)}<small>of {len(cells)} detector cells in Table 4 and Table 28</small></dd></div>
+  <div><dt>Matching cells at Cohen "small" or larger, or an RTO sign flip</dt><dd>{len(meaningful_cells)}<small>of {len(cells)} detector cells in Table 4 and Table 28</small></dd></div>
 </dl>
 <div class="callout {"ok" if none_changed else "warn"}"><p><b>{verdict}</b> {ctx_a} Effect sizes sit in the same Cohen category before and after ({cat_text}).</p></div>
 <div class="callout warn"><p><b>The article ran the wrong post-hoc test after every Friedman test, and it understated significance.</b> The correct, block-aware test makes {pc["ns_to_sig"]} of {pc["cells"]}
 printed pairwise cells significant that the article prints as not significant, and none the other way; no significant result reverses direction. Of the {n_stated} statements the article makes on these
 tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with the correct test and {outcomes["only_printed"]} only as printed. Details in
 <a href="#posthoc-error">The article's post-hoc test was the wrong one</a>.</p></div>
-<div class="callout"><p><b>No overtake of Engbert is confirmed.</b> v1.0 changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests,
+<div class="callout"><p><b>No overtake of Engbert is confirmed.</b> v1.0 changes which detector ranks first in {len(focus)} of {len(friedman)} Friedman tests{tie_end_text},
 but in none of them is the difference significant under the correct (block-aware) post-hoc test, the article's own test or a paired Wilcoxon test Holm-corrected across the {len(focus)} pairs, and in {n_eq} of the {len(focus)}
 the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a href="#engbert">Is Engbert really overtaken?</a></p></div>
 
@@ -809,7 +814,7 @@ the two detectors are equivalent within &plusmn;{rp.REFERENCE} SD. Details in <a
 and {vt["contradictions"]} printed cells contradict their own marker. With the correct test, {pc["ns_to_sig"]} of the {pc["cells"]} printed Friedman pairwise cells ({rp.pct(pc["ns_to_sig"], pc["cells"])}) become significant and none loses
 significance, {pc["tier_change"]} markers change level, and no significant result reverses (the order of {pc["order_flip"]} near-tied pairs differs). Of the {n_stated} statements the article makes on these tables, {outcomes["only_correct"]}
 hold only with the correct test and {outcomes["only_printed"]} only as printed. The fix is recorded as finding A-17 in the project's local code review (<code>docs/CODE_REVIEW.md</code>, git-ignored and not in the repository); the corrected test is in <code>analysis/_phase_e/posthoc_corrected.py</code> and is not applied to <code>analysis/statistics/</code>.</li>
-<li><b>Who ranks first changes in {len(focus)} of {len(friedman)} Friedman tests, but no change is a significant overtake.</b> {lund_ranking}
+<li><b>Who ranks first changes in {len(focus)} of {len(friedman)} Friedman tests{tie_end_text}, but no change is a significant overtake.</b> {lund_ranking}
 {hfc_ranking} Each pair was tested three ways (the correct block-aware Nemenyi test, the article's post-hoc test, a paired Wilcoxon test with Holm correction across the {len(focus)} pairs):
 none differs significantly (smallest adjusted p = {fnum(facts["smallest_holm"], 3)}); {n_eq} pairs are equivalent within &plusmn;{rp.REFERENCE} SD and {n_inc} are inconclusive at these sample sizes.
 The lowest-ranked detector changes in {len(bottom_changes)} of {len(friedman)} tests.</li>
@@ -819,9 +824,9 @@ Friedman tests after the fixes and {held("block", "pub")} before{"; " + claim_ex
 ({rp.flip_total(facts, "correct", "sig_to_ns", "lund2013")} and {rp.flip_total(facts, "correct", "ns_to_sig", "lund2013")} on Lund2013, {rp.flip_total(facts, "correct", "sig_to_ns", "hfc")} and {rp.flip_total(facts, "correct", "ns_to_sig", "hfc")} on HFC);
 {reversals}. With the article's Friedman post-hoc test the total is {n_flip_printed}. Of the {total_c} Friedman flips with the correct test, {near_c} are borderline (both p-values between 0.01 and 0.10);
 the {len(clear)} clear flips (p below 0.001 on one side, above 0.05 on the other) are {clear_what}.</li>
-<li><b>Event matching (Table 4, Table 28).</b> {len(meaningful_cells)} of {len(cells)} detector cells reach Cohen's "small" or larger, {len(hit_h_reached)} of them on hit rate. The largest raw change is
+<li><b>Event matching (Table 4, Table 28).</b> {len(meaningful_cells)} of {len(cells)} detector cells reach Cohen's "small" or larger, or flip the sign of RTO, {len(hit_h_reached)} of them on hit rate. The largest raw change is
 {DETECTOR_NAMES[biggest_hit["detector"]]}, {biggest_hit["event"]} {biggest_hit["channel"]}, GT {biggest_hit["gt"]} ({DATASET_LABEL[biggest_hit["dataset"]]}): hit rate {fnum(dhit, 1, True)} pp. NH's hit rate moves by
-{hit_range("lund2013", "nh")} on Lund2013 and {hit_range("hfc", "nh")} on HFC, and Engbert's RTO by up to {fnum(max(eng_rto), 2)} samples.</li>
+{hit_range("lund2013", "nh")} on Lund2013 and {hit_range("hfc", "nh")} on HFC, and RTO moves by up to {fnum(top_rto_delta, 2)} samples ({DETECTOR_NAMES[top_rto["detector"]]}, {DATASET_LABEL[top_rto["dataset"]]}; Engbert up to {fnum(max(eng_rto), 2)}).</li>
 <li><b>Table 3 and C-1.</b> {len(moved3)} velocity cells move: {moved3_text}. {"All are negligible by Cohen's h, but" if all_negligible3 else "Some are beyond negligible by Cohen's h, and"} two sentences in the Methods text
 would no longer be true as written: "most (over 75%) [saccades] have a minimum velocity below" 45 deg/s becomes {fnum(s75["corrected"], 1)}%, and "28% of fixations exceed" it becomes {fnum(s28["corrected"], 1)}%.</li>
 <li><b>Fig. 1.</b> Detector event counts and amplitude distributions shift (NH saccades: median amplitude {fnum(nh_amp_pub, 2)} {arrow()} {fnum(nh_amp_new, 2)} deg; event counts {fnum(nh_counts["fixation"], 1, True)}% for NH fixations,
@@ -851,7 +856,7 @@ would no longer be true as written: "most (over 75%) [saccades] have a minimum v
 <li><b>Equivalence needs a margin, and the margin is a choice.</b> &plusmn;{rp.REFERENCE} SD (Cohen's "medium") is a convention used to count equivalent pairs; the smallest margin each pair supports is reported so any other can be applied. With 10 recordings on HFC and 14 to 20 on Lund2013, pairwise tests have little power, and "not significant" is weak evidence of no difference.</li>
 <li><b>v1.0 is the pEYES v1.0 package.</b> Its detectors and events are plain <code>peyes.create_detector</code> and <code>create_events</code>, with no analysis-side substitutes; the published arm is the article's code, read from frozen caches. What is compared is the article's code against the package a user installs.</li>
 <li><b>Effect-size benchmarks are conventions,</b> not properties of the data: with 7 groups and 10 to 20 recordings, {top_band_text} in the top category both before and after, so category shifts are rare by construction. The change columns show the underlying numbers.</li>
-<li>The pipelines ran at <code>983ccf7</code> and this report was built at <code>{esc(commit)}</code> (no value-changing difference between the two). They ran under numpy 1.26.4, pandas 2.2.3, scipy 1.11.4 (the repository's floor pins); statistics were extracted with scipy 1.18.1 and scikit-posthocs 0.16.1, because the article's own statistics helpers need <code>nan_policy</code> support that 1.11.4 lacks (the post-hoc tables still reproduce the printed ones).</li>
+<li>The published arm is read from frozen caches and is unchanged. The v1.0 pipeline ran at <code>f2475d8</code> (after the NH fixes D-31, D-35, D-40 and D-41; against the earlier state <code>983ccf7</code> only NH labels differ, per the parity gate) and this report was built at <code>{esc(commit)}</code>. They ran under numpy 1.26.4, pandas 2.2.3, scipy 1.11.4 (the repository's floor pins); statistics were extracted with scipy 1.18.1 and scikit-posthocs 0.16.1, because the article's own statistics helpers need <code>nan_policy</code> support that 1.11.4 lacks (the post-hoc tables still reproduce the printed ones).</li>
 </ul>
 </section>"""
 
@@ -935,7 +940,7 @@ def build(bundles: Dict[str, dict], commit: str) -> str:
     header = f"""
 <header class="top"><h1>{esc(TITLE)}</h1>
 <p>{esc(DESCRIPTION)}</p>
-<div class="meta"><span>{datetime.date.today().isoformat()}</span><span>pipelines 983ccf7, report {esc(commit)}</span><span>Lund2013-image and HFC-image</span><span>7 detectors, 2 arms</span></div></header>"""
+<div class="meta"><span>{datetime.date.today().isoformat()}</span><span>v1.0 pipeline f2475d8, report {esc(commit)}</span><span>Lund2013-image and HFC-image</span><span>7 detectors, 2 arms</span></div></header>"""
 
     return (f'<title>{esc(TITLE)}</title><meta name="viewport" content="width=device-width, initial-scale=1">{FONTS_LINK}<style>{CSS}</style>'
             f'<div class="shell">{nav}<main>{header}{section_summary(bundles, results, commit)}{rp.section_posthoc(results, facts)}'

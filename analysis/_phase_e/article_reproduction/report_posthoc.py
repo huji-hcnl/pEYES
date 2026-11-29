@@ -457,7 +457,7 @@ def equivalence_table(focus: List[dict]) -> str:
                    else chip("equivalence not shown", "warn"))
         rows.append(
             f'<tr>{test_cell(f)}'
-            f'<td class="n">{fnum(new["hl"], 3, True)}<small>95% CI {fnum(lo, 3, True)} to {fnum(hi, 3, True)}</small></td>'
+            f'<td class="n">{fnum(new["hl"], 3, True)}<small>95% CI (unadjusted) {fnum(lo, 3, True)} to {fnum(hi, 3, True)}</small></td>'
             f'<td class="n">{fnum(new["equivalence_margin"], 3)}<small>{fnum(new["equivalence_margin_sd"], 2)} SD</small></td>'
             f'<td>{verdict}</td></tr>')
     headers = [th("Test"), th("Median difference<br>Engbert minus rival", "n"), th("Smallest<br>equivalence margin", "n"), th("Verdict")]
@@ -480,7 +480,7 @@ def answer_block(facts: dict) -> str:
     zero_pairs = facts["direct_zero_pairs"]
     zero_note = (f" The paired test is scipy's default, which is exact unless two detectors score identically on a recording ({len(zero_pairs)} of the {len(focus)} pairs), "
                  f"where it uses a normal approximation; recomputing it with the exact Pratt distribution or with the zero differences dropped never gives a p-value below "
-                 f"{fnum(facts['direct_smallest'], 3)}." if zero_pairs else "")
+                 f"{facts['direct_smallest']:.2g}." if zero_pairs else "")
     return f"""
 <h2 id="engbert-h">Is Engbert really overtaken?</h2>
 <p class="lede">The omnibus tests only say that the seven detectors differ. Which detector ranks first is a statement about mean ranks, so a change of the
@@ -491,7 +491,7 @@ the one it displaced: not under the correct (block-aware) Nemenyi test, not unde
 (smallest Holm-adjusted p = {fnum(facts["smallest_holm"], 3)}). Using the correct test instead of the article's changes none of these verdicts.{lean_text}</p>
 <p><b>Equivalent, or just not distinguishable?</b> In {n_eq} of the {len(focus)} tests the two detectors are also statistically equivalent within
 {PLUS_MINUS}{REFERENCE} SD of the per-recording scores (two one-sided tests: the exact 90% interval of the median difference lies inside the margin). In the other {n_inc}
-the data neither show a difference nor rule out one larger than that. Non-significance is not equivalence, so the second table gives the smallest margin within which
+after Holm correction the data neither show a difference nor rule out one larger than that. Non-significance is not equivalence, so the second table gives the smallest margin within which
 each pair could be called equivalent, and any other margin can be applied by eye.</p></div>
 
 <h3>Is the detector that now ranks first significantly better?<span class="ref">the {len(focus)} tests where the top-ranked detector changes</span></h3>
@@ -504,7 +504,7 @@ each pair could be called equivalent, and any other margin can be applied by eye
 <h3>Are the two detectors equivalent instead?<span class="ref">exact Hodges-Lehmann intervals</span></h3>
 {equivalence_table(focus)}
 <ul class="findings note">
-<li><b>Median difference</b> is the Hodges-Lehmann estimate of Engbert minus the rival, with its exact 95% interval.</li>
+<li><b>Median difference</b> is the Hodges-Lehmann estimate of Engbert minus the rival, with its exact 95% interval. These intervals are per pair and not adjusted for the {len(focus)} pairs; significance is judged by the Holm-adjusted test in the previous table, not by whether an interval excludes zero.</li>
 <li><b>Smallest equivalence margin</b> is the larger absolute end of the exact 90% interval, in score units and in pooled standard deviations of the two detectors' per-recording scores. Equivalence can be claimed
 at any margin at least that large; the verdict applies the {PLUS_MINUS}{REFERENCE} SD convention.</li>
 </ul>"""
