@@ -44,7 +44,7 @@ def create_detector(
         :keyword saccade_velocity_threshold: float; velocity threshold to separates smooth pursuits from saccades (deg/s)
     - Engbert:
         :keyword lambda_param: float; multiplication coefficient used for calculating saccade threshold
-        :keyword deriv_window_size: int; number of samples used to compute axial velocity
+        :keyword deriv_window_size: int; odd int >= 3, number of samples used to compute axial velocity
     - NH:
         :keyword filter_duration_ms: int; Savitzky-Golay filter's duration (ms), default: 2×min saccade duration
         :keyword filter_polyorder: int; Savitzky-Golay filter's polynomial order, default: 2

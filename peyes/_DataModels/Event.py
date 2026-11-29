@@ -12,6 +12,13 @@ from peyes._utils.vector_utils import get_chunk_indices
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
 
 
+def _nan_reduce(reduce, values: np.ndarray) -> float:
+    """ `reduce` (a NaN-ignoring numpy reduction) of `values`, or NaN without a RuntimeWarning if none is finite. """
+    if np.all(np.isnan(values)):
+        return np.nan
+    return float(reduce(values))
+
+
 class BaseEvent(ABC):
 
     _LABEL: EventLabelEnum
@@ -122,6 +129,7 @@ class BaseEvent(ABC):
     def velocities(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the velocity (distance per second) of each sample within the event.
+        Pixel velocities are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of velocities (units are one of px/s, deg/s, rad/s)
         """
@@ -129,17 +137,22 @@ class BaseEvent(ABC):
         unit = unit.lower()
         if unit in {"px", "pixel", "pixels", "px/sec"}:
             return px_velocities
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
+        deg_velocities = px_velocities * self._deg_per_pixel()
         if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size)
+            return deg_velocities
         if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size, use_radians=True)
+            return np.deg2rad(deg_velocities)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
+
+    def _deg_per_pixel(self) -> float:
+        """ Linear visual angle (degrees) subtended by a single pixel """
+        return pixels_to_visual_angle(1, self._viewer_distance, self._pixel_size, False)
 
     @final
     def accelerations(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the acceleration (change in velocity per second) of each sample within the event.
+        Pixel accelerations are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of accelerations (units are one of px/s^2, deg/s^2, rad/s^2)
         """
@@ -147,18 +160,18 @@ class BaseEvent(ABC):
         unit = unit.lower()
         if unit in {"px", "pixel", "pixels", "px/sec"}:
             return px_accelerations
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
+        deg_accelerations = px_accelerations * self._deg_per_pixel()
         if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size)
+            return deg_accelerations
         if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size, use_radians=True)
+            return np.deg2rad(deg_accelerations)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
 
     @final
     @property
     def peak_acceleration(self) -> float:
         """  Returns the maximum (absolute) acceleration during the event (visual degree / second^2)  """
-        return float(np.nanmax(self.accelerations(unit='deg')))
+        return _nan_reduce(np.nanmax, self.accelerations(unit='deg'))
 
     def get_outlier_reasons(self) -> List[str]:
         reasons = []
@@ -254,7 +267,12 @@ class BaseEvent(ABC):
 
     @final
     def time_overlap(self, other: "BaseEvent", normalize: bool = True) -> float:
-        """  Calculates the time overlap between this event and another event, in milliseconds.  """
+        """
+        Calculates the time overlap between this event and another event.
+        With `normalize=True` (default) it is the overlap as a fraction of THIS event's duration (unitless, 0 to 1),
+        so it is not symmetric; with `normalize=False` it is the overlap in milliseconds. Returns 0 if either event
+        has no duration.
+        """
         if self.duration == 0 or other.duration == 0:
             return 0
         start_time = max(self.start_time, other.start_time)
@@ -461,19 +479,19 @@ class BaseEvent(ABC):
     @property
     def peak_velocity(self) -> float:
         """  Returns the maximum velocity during the event (visual degree / second)  """
-        return float(np.nanmax(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmax, self.velocities(unit='deg'))
 
     @final
     @property
     def median_velocity(self) -> float:
         """  Returns the median velocity during the event (visual degree / second)  """
-        return float(np.nanmedian(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmedian, self.velocities(unit='deg'))
 
     @final
     @property
     def min_velocity(self) -> float:
         """  Returns the minimum velocity during the event (visual degree / second)  """
-        return float(np.nanmin(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmin, self.velocities(unit='deg'))
 
     def __hash__(self):
         return hash((

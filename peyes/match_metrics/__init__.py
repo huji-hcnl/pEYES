@@ -31,6 +31,10 @@ def center_pixel_distance(matches: _OneToOneEventMatchesType):
 
 
 def time_overlap(matches: _OneToOneEventMatchesType):
+    """
+    The time overlap of each matched pair, as a unitless fraction (0 to 1) of the ground-truth event's duration
+    (not milliseconds).
+    """
     return features(matches, 'time_overlap', verbose=False)['time_overlap']
 
 

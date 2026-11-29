@@ -10,15 +10,27 @@ from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType
 
 def calculate_sampling_rate(ms: np.ndarray) -> float:
     """
-    Calculates the sampling rate of the given timestamps in Hz.
+    Estimates the sampling rate of the given timestamps in Hz (rows per second): 1000 over the mean of the regular
+    inter-sample intervals, rounded to 0.1 Hz. An interval is regular unless it is negative or at least 3 times the
+    75th percentile of the positive intervals, so recording gaps (3 or more typical intervals) do not bias the
+    estimate, while every level of timestamp quantization counts, including the zero intervals of timestamps coarser
+    than the sampling period (e.g. 2000 Hz with 1 ms timestamps). With the factor of 3 the estimate equals the plain
+    mean of the intervals on every 1 ms-quantized rate from 30 to 3000 Hz. A single dropped sample is not a gap and
+    is counted as a row, and duplicated rows read at their number of rows per second.
     :param ms: timestamps in milliseconds (floating-point, not integer)
+    :raises ValueError: if fewer than 2 timestamps are given or any is not finite
+    :raises RuntimeError: if the timestamps never increase
     """
     if len(ms) < 2:
         raise ValueError("timestamps must be of length at least 2")
-    sr = cnst.MILLISECONDS_PER_SECOND / np.mean(np.diff(ms))
-    if not np.isfinite(sr):
-        raise RuntimeError(f"Sampling rate is not finite: {sr}")
-    return round(sr, 1)
+    if not np.all(np.isfinite(ms)):
+        raise ValueError("timestamps must be finite (no NaN or inf)")
+    dt = np.diff(ms)
+    positive = dt[dt > 0]
+    if len(positive) == 0:
+        raise RuntimeError("Cannot estimate the sampling rate: the timestamps never increase")
+    regular = dt[(dt >= 0) & (dt < 3 * np.percentile(positive, 75))]
+    return round(cnst.MILLISECONDS_PER_SECOND / np.mean(regular), 1)
 
 
 def calculate_num_samples(
