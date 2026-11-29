@@ -84,17 +84,10 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
   duration, not milliseconds; C-29) and of `complement_nld` (`1 - NLD` lies in [0, 1] for equal-length sequences; M-19)
   state what the functions return. No value changes.
 
-### Removed
-
-- `analysis/_phase_e/`, the Phase E audit and v1.0 reproduction tooling (port-parity dump and compare, the audited
-  drop-in detectors, `article_reproduction/` with the published-arm detectors, the report builders and the post-hoc
-  checks, with their tests). Removed in `f73b97f`; the last commit that has it is `d18c2ae` (restore with
-  `git checkout d18c2ae -- analysis/_phase_e`).
-
 ### Effect on the published results
 
-Re-running the article's analysis end to end on the real Lund2013 and HFC image data with all of the above (the
-audit in `analysis/_phase_e/article_reproduction/`, which holds both the article's code and v1.0 side by side; removed in `f73b97f`, last at `d18c2ae`):
+Re-running the article's analysis end to end on the real Lund2013 and HFC image data, with the article's code and
+v1.0 side by side and all of the above:
 
 - **No test changes significance, and no conclusion changes.** None of the 54 omnibus tests (34 Lund2013, 20 HFC)
   changes significance (all 54 stay significant, largest p 1.6e-05), effect-size band (53 large, 1 medium, before and
