@@ -90,6 +90,9 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
   state what the functions return. No value changes.
 - The `remodnav` dependency floor is `>=1.1.2` (was `>=1.1`): `REMoDNaVDetector` mirrors 1.1.2 internals and CI's floor
   pin is 1.1.2. The development and CI lint pin is `ruff==0.16.5`, so a ruff release cannot turn the nightly run red.
+- The source distribution (`hatchling`) lists its contents: `peyes/`, `tests/`, the top-level `LICENSE`, `README.md`,
+  `CHANGELOG.md` and `pyproject.toml`, and only the four `analysis/` modules the test suite imports together with
+  `analysis/LICENSE` (CC BY 4.0). It no longer ships the rest of `analysis/`, `docs/` or `.claude/` under the MIT label.
 
 ### Effect on the published results
 
