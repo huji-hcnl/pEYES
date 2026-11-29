@@ -14,8 +14,8 @@ is reproduced bit-for-bit (a few printed values, Fig. 6, Table 4 and Table 2's A
 are typos: CHANGELOG 1.0.0, A-18 to A-20) by v0.1.0 and v0.2.0 to v0.2.2 (`docs/CODE_REVIEW.md` §13 and §13b in the main checkout;
 the tag v0.2.2 predates D-10). From this tree the published arm is read from frozen caches under
 `PEYES_ANALYSIS_BASE_DIR`, produced at the P0 commit `5905a8c` with `analysis/_phase_e/article_reproduction/published_detectors.py`
-(I-DT/I-DVT with D-10 undone); this tree's `peyes` cannot recompute it. The port of the audited Phase E fixes plus D-30 matched them exactly on all 133 recordings
-(63 Lund2013, 70 HFC): the parity gates of `analysis/_phase_e/port_parity` (dump, compare, compare_cache) pass, and
+(I-DT/I-DVT with D-10 undone; `analysis/_phase_e` was removed in `f73b97f`, its last commit is `d18c2ae`: `git show d18c2ae:analysis/_phase_e/article_reproduction/published_detectors.py`, or `git checkout d18c2ae -- analysis/_phase_e` to restore it); this tree's `peyes` cannot recompute it. The port of the audited Phase E fixes plus D-30 matched them exactly on all 133 recordings
+(63 Lund2013, 70 HFC): the parity gates of `analysis/_phase_e/port_parity` (dump, compare, compare_cache; run from `d18c2ae`, see above) passed, and
 the only labels that differed from the drop-in versions of those fixes were I-DT's (D-30): 3,341 restored blink samples plus 28
 neighbouring samples on Lund2013 (17,154 plus 61 on HFC). v1.0 then adds the NH changes (PSO end D-31, trial-edge saccades
 D-35, blinks bounding the onset, offset and PSO-end searches, NaN-velocity samples UNDEFINED) and a REMoDNaV zero-pad warning
@@ -25,7 +25,7 @@ recordings, with every other detector and the sampling rate identical. D-10 (I-D
 trailing samples, 250 and 127 samples of I-DT and I-DVT on Lund2013) is part of v1.0 and has no meaningful effect on
 its own. Any further change to `peyes/` or `analysis/` that could affect a computed value must be checked against
 the frozen v1.0 report bundles (`output/phase_e/v1_release/<dataset>/report_bundle.pkl` under the Phase E base
-directory, regenerated after the NH changes; each holds the published and the v1.0 arm) and the parity dumps, not just against the test suite: the
+directory, regenerated after the NH changes; each holds the published and the v1.0 arm) and the parity dumps (the tooling that makes and compares them is no longer in this tree: restore it from `d18c2ae`, see above), not just against the test suite: the
 tests do not cover this on their own (see T-2), and `tests/regression_tests/` is the one narrower guard that exists
 (dependency-version drift, not correctness).
 
@@ -94,8 +94,8 @@ or matches.
 - `peyes/visualize/` — Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
   scarfplots, video export), re-exported as `peyes.visualization`.
 - `analysis/` and `docs/User Guide/` are not part of the installed package: `analysis/` holds the scripts/notebooks
-  that produced the article's figures and results (`_article_results`, by dataset/experiment) and the Phase E audit and
-  v1.0 reproduction tooling (`_phase_e`), and `docs/User Guide/` holds
+  that produced the article's figures and results (`_article_results`, by dataset/experiment; the Phase E audit and v1.0
+  reproduction tooling `_phase_e` was removed in `f73b97f`, last at `d18c2ae`), and `docs/User Guide/` holds
   end-user tutorial notebooks.
 
 ## Git workflow
