@@ -4,32 +4,23 @@ This file provides guidance to AI coding agents when working with code in this r
 
 ## Project
 
-pEYES is a Python package for quantitatively comparing eye-tracking event-detection (fixation/saccade/etc.)
-algorithms against human-annotated ground truth. See [README.md](README.md) for the full description and citation.
-Published on PyPI as `peyes`; the article's behavior is described in [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
-**v1.0 deliberately changes article-facing values** (C-1, D-29, D-11, D-16, NH, REMoDNaV and, with D-30, I-DT's
-blinks; see `CHANGELOG.md`'s 1.0.0 section) without changing any significance verdict or conclusion of the article (on HFC NH now ranks first over Engbert in 8 of 14
-Friedman tests, never significantly under corrected tests; CHANGELOG 1.0.0). The article's analysis pipeline
-is reproduced bit-for-bit (a few printed values, Fig. 6, Table 4 and Table 2's All/MN, come from earlier notebook states or
-are typos: CHANGELOG 1.0.0, A-18 to A-20) by v0.1.0 and v0.2.0 to v0.2.2 (`docs/CODE_REVIEW.md` §13 and §13b in the main checkout;
-the tag v0.2.2 predates D-10). The reference data of this work live in the main checkout's git-ignored `output/phase_e/`
-(not in worktrees): `frozen_p0/` (the published arm), `v1_release/<dataset>/report_bundle.pkl`, `parity/` (S6 and S7
-dumps, S7 gate) and `reports/` (the audit and the comparison report). From this tree the published arm is read from
-those frozen caches in `output/phase_e/frozen_p0/`, produced at the P0 commit `5905a8c` with `analysis/_phase_e/article_reproduction/published_detectors.py`
-(I-DT/I-DVT with D-10 undone; `analysis/_phase_e` was removed in `f73b97f`, its last commit is `d18c2ae`: `git show d18c2ae:analysis/_phase_e/article_reproduction/published_detectors.py`, or `git checkout d18c2ae -- analysis/_phase_e` to restore it); this tree's `peyes` cannot recompute it. The port of the audited Phase E fixes plus D-30 matched them exactly on all 133 recordings
-(63 Lund2013, 70 HFC): the parity gates of `analysis/_phase_e/port_parity` (dump, compare, compare_cache; run from `d18c2ae`, see above) passed, and
-the only labels that differed from the drop-in versions of those fixes were I-DT's (D-30): 3,341 restored blink samples plus 28
-neighbouring samples on Lund2013 (17,154 plus 61 on HFC). v1.0 then adds the NH changes (PSO end D-31, trial-edge saccades
-D-35, blinks bounding the onset, offset and PSO-end searches, NaN-velocity samples UNDEFINED) and a REMoDNaV zero-pad warning
-(values unchanged); the S7 gate (`output/phase_e/parity/gate_S7_vs_S6_<dataset>.json`) shows that only NH
-differs from the earlier state, in 5,451 samples in 50 of 63 Lund2013 recordings and 2,454 samples in 63 of 70 HFC
-recordings, with every other detector and the sampling rate identical. D-10 (I-DT's
-trailing samples, 250 and 127 samples of I-DT and I-DVT on Lund2013) is part of v1.0 and has no meaningful effect on
-its own. Any further change to `peyes/` or `analysis/` that could affect a computed value must be checked against
-the frozen v1.0 report bundles (`output/phase_e/v1_release/<dataset>/report_bundle.pkl` in the main checkout,
-regenerated after the NH changes; each holds the published and the v1.0 arm) and the parity dumps (the tooling that makes and compares them is no longer in this tree: restore it from `d18c2ae`, see above), not just against the test suite: the
-tests do not cover this on their own (see T-2), and `tests/regression_tests/` is the one narrower guard that exists
-(dependency-version drift, not correctness).
+pEYES (`peyes` on PyPI) quantitatively compares eye-tracking event-detection algorithms against human-annotated ground
+truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
+
+- **Versioning vs. the article:** `v0.1.0` and `v0.2.0`-`v0.2.2` reproduce the article's committed notebook pipeline
+  (`v0.2.2` predates `D-10`). **v1.0 deliberately changes article-facing values** (`C-1`, `D-29`, `D-11`, `D-16`, `NH`,
+  `REMoDNaV`, and `I-DT` blinks `D-30`; see [CHANGELOG.md](CHANGELOG.md)) without changing any significance verdict or
+  conclusion. Independent discrepancies in the printed paper (Fig. 6, Table 4, Table 2 `All/MN`, and the Friedman
+  post-hoc call `A-17`) are documented in `CHANGELOG.md` and `docs/CODE_REVIEW.md` (`A-17`-`A-20`).
+- **Local audit artifacts (main checkout only, git-ignored):** `docs/CODE_REVIEW.md` and `docs/v1_audit/`, which holds
+  `article.pdf`, `supplementary.docx`, `main_text_diff.html`, `full_statistical_audit.html`, `builders/`
+  (`build_main_text_diff.py`, `build_full_statistical_audit.py`), `published_crops/`, `v1_figures/`, and `data/`
+  (`v1_release/{lund2013,hfc}/report_bundle.pkl`, `frozen_p0/` for the `5905a8c` published arm, and `parity/S7_*.pkl` +
+  `gate_S7_*.json`).
+- **Value-change guard:** Any change to `peyes/` or `analysis/` that could affect computed values must be verified
+  against `docs/v1_audit/data/` (`v1_release` bundles and `S7` parity dumps), not just the unit test suite (`tests/regression_tests/`
+  covers only a 3-trial dependency-drift slice). Unmigrated Phase E parity scripts (`port_parity/{dump,compare,compare_cache}.py`)
+  are preserved in git history at `d18c2ae:analysis/_phase_e/`.
 
 ## Environment & commands
 
@@ -94,14 +85,14 @@ or matches.
 - Metrics packages (`event_metrics/`, `sample_metrics/`, `match_metrics/`, `alignment_metrics/`) each wrap a private
   `_get_features.py`/similar module with a `__init__.py` of thin, specifically-named public functions (e.g.
   `event_metrics.saccade_rate`, `match_metrics.time_iou`): follow this wrap-and-re-export pattern when adding a
-  metric rather than exposing generic parametrized functions. (`alignment_metrics`, exposed as `peyes.channel_metrics`, instead
-  re-exports its private functions directly.)
+  metric rather than exposing generic parametrized functions. (`alignment_metrics` re-exports its private functions
+  directly and is exposed on `peyes` under both `peyes.channel_metrics` and `peyes.alignment_metrics`.)
 - `peyes/visualize/`: Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
-  scarfplots, video export), re-exported as `peyes.visualization`.
-- `analysis/` and `docs/User Guide/` are not part of the installed package: `analysis/` holds the scripts/notebooks
-  that produced the article's figures and results (`_article_results`, by dataset/experiment; the Phase E audit and v1.0
-  reproduction tooling `_phase_e` was removed in `f73b97f`, last at `d18c2ae`), and `docs/User Guide/` holds
-  end-user tutorial notebooks.
+  scarfplots, video export), exposed as both `peyes.visualize` and `peyes.visualization`.
+- `analysis/`, `docs/User Guide/`, and git-ignored `docs/v1_audit/` are not part of the installed wheel: `analysis/`
+  holds the scripts and notebooks behind the article (`_article_results`, by dataset/experiment), `docs/User Guide/`
+  holds end-user tutorial notebooks, and `docs/v1_audit/` (in the main checkout) holds the v1.0 vs. article HTML reports
+  and their builders/data.
 
 ## Git workflow
 
