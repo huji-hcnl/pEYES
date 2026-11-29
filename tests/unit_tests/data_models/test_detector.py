@@ -495,6 +495,16 @@ class TestNHDetector(unittest.TestCase):
 
 class TestNHDetectorSeedAndWindow(unittest.TestCase):
 
+    def test_metadata_px_thresholds_are_velocities(self):
+        """ The px/s metadata is the deg/s threshold over the per-pixel angle (not the position conversion). """
+        det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        t, x, y = _make_trial_at_rate(500.0)
+        det.detect(t, x, y, _REAL_VIEWER_DISTANCE_CM, _REAL_PIXEL_SIZE_CM)
+        for name in ("saccade_peak_velocity_threshold", "saccade_onset_velocity_threshold"):
+            deg, px = det._metadata[f"{name}_deg"], det._metadata[f"{name}_px"]
+            self.assertGreater(px, 0)
+            self.assertAlmostEqual(_velocity_threshold_to_px(deg), px, places=6)
+
     def test_sampling_rate_guard_boundary(self):
         """ Guards R2: 125.0 Hz (a 2-sample filter window, not above the polyorder) is refused, 126 Hz runs. """
         det = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)

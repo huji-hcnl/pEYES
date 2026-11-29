@@ -66,6 +66,10 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
   NaN or infinite
   timestamps now raise `ValueError` (it was `RuntimeError`), and timestamps that never increase raise `RuntimeError`
   (decreasing ones used to return a negative rate).
+- `NHDetector`'s px/s metadata entries `saccade_peak_velocity_threshold_px` and `saccade_onset_velocity_threshold_px`
+  converted the deg/s threshold with the position transform (a 120 deg/s threshold read 6136 px/s instead of 3710 at the
+  Lund2013 geometry, and 200 deg/s a negative value); they now use the linear per-pixel constant, as the I-VT family does
+  (D-29). Metadata only: the labels are unchanged.
 - `peak_velocity`, `median_velocity`, `min_velocity` and `peak_acceleration` return NaN quietly for an event with no
   finite sample (e.g. a single-sample event), instead of emitting numpy's "All-NaN slice" `RuntimeWarning` per event.
   The value is unchanged.

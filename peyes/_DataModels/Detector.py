@@ -1044,12 +1044,12 @@ class NHDetector(BaseDetector):
         )
         self._metadata.update({
             f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_deg": peak_threshold,
-            f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_px": visual_angle_to_pixels(
-                peak_threshold, viewer_distance_cm, pixel_size_cm, use_radians=False, keep_sign=False
+            f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_px": IGlobalThresholdDetector._velocity_threshold_to_px(
+                peak_threshold, viewer_distance_cm, pixel_size_cm
             ),
             f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_deg": onset_threshold,
-            f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_px": visual_angle_to_pixels(
-                onset_threshold, viewer_distance_cm, pixel_size_cm, use_radians=False, keep_sign=False
+            f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_px": IGlobalThresholdDetector._velocity_threshold_to_px(
+                onset_threshold, viewer_distance_cm, pixel_size_cm
             ),
         })
         return labels
