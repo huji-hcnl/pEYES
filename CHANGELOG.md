@@ -88,6 +88,8 @@ Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transf
 - The docstrings of `BaseEvent.time_overlap` and `match_metrics.time_overlap` (a fraction of the ground-truth event's
   duration, not milliseconds; C-29) and of `complement_nld` (`1 - NLD` lies in [0, 1] for equal-length sequences; M-19)
   state what the functions return. No value changes.
+- The `remodnav` dependency floor is `>=1.1.2` (was `>=1.1`): `REMoDNaVDetector` mirrors 1.1.2 internals and CI's floor
+  pin is 1.1.2. The development and CI lint pin is `ruff==0.16.5`, so a ruff release cannot turn the nightly run red.
 
 ### Effect on the published results
 

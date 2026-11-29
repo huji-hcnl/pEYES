@@ -26,7 +26,7 @@ dependencies = [
     "statsmodels>=0.14,<1",
     "tqdm>=4.66,<5",
     "python-Levenshtein>=0.25,<1",
-    "remodnav>=1.1,<2",
+    "remodnav>=1.1.2,<2",
     "liac-arff>=2.4,<3",
     # kaleido 0.2 hung forever in fig.write_image() (huji-hcnl/pEYES#15), root cause traced to plotly/Kaleido#134
     # / #402: kaleido drives whatever system Chrome is installed, and not every Chrome build is compatible with
@@ -46,7 +46,7 @@ analysis = [
     "scikit_posthocs>=0.9,<1",
 ]
 dev = [
-    "ruff>=0.6",
+    "ruff==0.16.5",
     "coverage>=7",
 ]
 
