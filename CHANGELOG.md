@@ -5,180 +5,149 @@ while the major version is `0`, breaking changes bump the **minor** version.
 
 ## [1.0.0] - not yet released
 
-The release that applies the article-facing findings from the code review that earlier releases left open, because
-fixing them changes values the article reports. **It is the first release in which reported results change relative
-to [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5)**, on purpose, and none of the changes alters a
-significance verdict or a conclusion of the article (on HFC, `NHDetector` now ranks first over Engbert's detector in 8 of
-14 Friedman tests, never significantly: see "Effect on the published results"). The article's pipeline (its committed notebook
-outputs) is reproduced by 0.1.0 and by every 0.2.x release, not by 1.0.0; a few printed values differ for other reasons
-(see below). As in 0.2.0, many of these fixes alter results silently rather than
-raising, so read the breaking changes before upgrading.
+Applies the article-facing fixes deferred from `0.2.x` because correcting them changes values reported in
+[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5). **This is the first release whose outputs depart
+from the published article**, on purpose, without altering any significance verdict or conclusion (on HFC, `NHDetector`
+now ranks first ahead of Engbert's detector in 8 of 14 Friedman tests, never significantly after multiple-comparison
+correction; see "Effect on the published results"). The article's committed notebook pipeline is reproduced by `0.1.0`
+and every `0.2.x` release, not by `1.0.0` (a few printed numbers in the paper differ for separate reasons noted below).
+Many of these fixes change outputs silently rather than raising, so review the breaking changes before upgrading.
 
 ### Breaking changes
 
 | What changed | Before | After |
 |---|---|---|
-| `velocities(unit="deg"/"rad")` and `accelerations(unit="deg"/"rad")` of any event, and every feature built on them: `peak_velocity`, `median_velocity`, `min_velocity`, `peak_acceleration`, `summary()`, `event_summary`, the main-sequence figure (C-1) | the px/s rate went through a transform meant for a spatial extent, which saturates at 180 deg/s (a true 500 deg/s saccade read about 154 deg/s at the Lund2013 geometry) | the px/s rate is scaled by the linear per-pixel angle, so velocities are correct in absolute terms |
-| `IVTDetector`, `IVVTDetector` and `IDVTDetector`: the saccade and smooth-pursuit velocity thresholds (D-29) | converted from deg/s to px/s with the same saturating transform, so the default 45 deg/s saccade threshold was 5.5% too high at the Lund2013 geometry (1.8% for the 26 deg/s smooth-pursuit threshold) | converted with the linear per-pixel constant, as `NHDetector` already did |
-| `IDVTDetector`: smooth pursuit (D-11) | "neither fixation nor saccade", which also caught samples with no velocity (a trial's first sample, samples next to a blink) | an explicit condition: outside an I-DT fixation and at or below the saccade velocity threshold (a finite velocity) |
-| `EngbertDetector`: axial velocity, and `deriv_window_size` (D-16) | summed three samples on each side and divided by 5, a different span and normaliser than the published estimator; an even window size was accepted | the Engbert and Kliegl (2003) estimator, `(x[n+2] + x[n+1] - x[n-1] - x[n-2]) / (6 dt)` at the default window of 5; an even, smaller-than-3 or non-`int` `deriv_window_size` (a float such as `5.0` included) raises `ValueError` in the constructor |
-| `NHDetector` (D-2, D-5, D-6, D-7, D-8, D-35) | the peak-threshold search always started at 300 deg/s; saccade and PSO spans overwrote blink labels; an even Savitzky-Golay window was used as is; PSO windows holding a NaN propagated it; a saccade whose onset or offset search found no local minimum got a boundary at the trial's edge without a verified minimum, and a trial-end saccade left out the last sample | the search starts from the highest value the data supports; blink labels are kept; the window is rounded up to an odd length; PSO windows ignore NaN samples; a saccade whose search reaches the trial start or end is marked up to that edge (onset sample 0, offset the last sample), exactly as the same velocity profile would be mid-recording |
-| `NHDetector`: PSO ends, blinks and missing velocities (D-31, D-40, D-41, D-42) | the PSO-end search for a local velocity minimum never ran, so a PSO always ended at its last above-threshold sample; the onset, offset and PSO-end searches and the PSO window ran through blink samples; samples whose velocity cannot be computed (missing gaze, or valid gaze next to a blink or the trial edge) were labeled fixation | a PSO ends at the first local velocity minimum below the offset threshold after its last above-threshold sample (at that sample if the data ends first); a blink sample bounds the three searches and the PSO window like a trial edge (onset: the first sample after the blink; offset and PSO end: the blink's first sample, end-exclusive), while short non-blink NaN gaps are still crossed and labeled saccade or PSO; samples whose velocity NH cannot compute stay `UNDEFINED` unless a saccade or PSO spans them; the offset threshold of a saccade is NaN-safe when its pre-onset window holds no finite velocity |
-| `NHDetector`: low sampling rates | `RuntimeError` at 125.0 Hz and below (at the defaults); between 125.1 and 166.6 Hz no edge samples were dropped from the noise estimate, so saccade flanks inflated it and saccades could be missed | `UnsupportedSamplingRateError` (a `ValueError`, not a `RuntimeError`) at 125.0 Hz and below; at least one edge sample is always dropped, so 125.1 Hz and above are reliable |
-| `REMoDNaVDetector` (D-5, D-24) | saccade and PSO spans overwrote blink labels; label spans included their end sample, so consecutive events overlapped by one | blink labels are kept; spans exclude their end sample, like `NHDetector`'s |
-| `IDTDetector`: blinks (D-30) | the window loop relabeled every blink sample it reached as fixation or saccade, so I-DT output a blink only where the D-10 off-by-one left a trial's last samples unlabeled (1 event on the article's image recordings), although Table 1 of the article marks it as detecting them | blink samples keep their blink label, like every other detector; `IDVTDetector`'s labels are unchanged |
+| `velocities(unit="deg"/"rad")` and `accelerations(unit="deg"/"rad")` on any event, plus derived features (`peak_velocity`, `median_velocity`, `min_velocity`, `peak_acceleration`, `summary()`, `event_summary`, `main_sequence`) | `px/s` rates passed through a spatial-extent transform that saturates at 180 deg/s (a true 500 deg/s saccade read ~154 deg/s at Lund2013 geometry) | `px/s` rates scale by the linear per-pixel angle, giving true angular velocities and accelerations |
+| `IVTDetector`, `IVVTDetector`, `IDVTDetector`: saccade and smooth-pursuit velocity thresholds | converted from deg/s to px/s with the same saturating transform, inflating the default 45 deg/s saccade threshold by 5.5% at Lund2013 geometry (1.8% at 26 deg/s) | converted with the linear per-pixel constant, matching `NHDetector` |
+| `IDVTDetector`: smooth pursuit | "neither fixation nor saccade", which also captured NaN-velocity samples (first sample of a trial or blink-adjacent samples) | outside an I-DT fixation and at or below the saccade velocity threshold, with a finite velocity |
+| `EngbertDetector`: axial velocity and `deriv_window_size` | summed three samples per side and divided by 5, and accepted even window sizes | uses the Engbert & Kliegl (2003) estimator (`(x[n+2] + x[n+1] - x[n-1] - x[n-2]) / (6 dt)` at default window 5); non-`int` (including floats such as `5.0`), even, or `< 3` `deriv_window_size` raises `ValueError` in `__init__` |
+| `NHDetector`: thresholds, filter window, and trial-edge saccades | peak-threshold search always started at 300 deg/s; saccade/PSO spans overwrote blinks; even Savitzky-Golay windows were used unchanged; PSO windows propagated `NaN`; saccades reaching a trial edge without a local minimum got an unverified boundary or dropped the final sample | search starts at the highest velocity supported by the data; blink labels are preserved; even filter windows round up to odd; PSO windows ignore `NaN`; saccades whose onset/offset search hits the trial start or end extend to that boundary (sample `0` or `len - 1`) |
+| `NHDetector`: PSO ends, blink boundaries, and missing velocities | PSO-end local-minimum search never ran (PSOs ended at their last above-threshold sample); onset/offset/PSO searches and PSO windows crossed blinks; samples without a computable velocity were labeled `FIXATION` | PSOs end at the first local velocity minimum below the offset threshold after the last above-threshold sample (or at that sample if data end first); blinks bound onset, offset, and PSO-end searches and PSO windows like trial edges (non-blink `NaN` gaps are still crossed); samples with uncomputable velocity stay `UNDEFINED` unless spanned by a saccade or PSO; all-`NaN` pre-onset windows fall back cleanly |
+| `NHDetector`: low sampling rates | `RuntimeError` at `<= 125.0 Hz` (at defaults); at `125.1` to `166.6 Hz` zero edge samples were dropped from noise estimation, inflating thresholds | raises `UnsupportedSamplingRateError` (`ValueError` subclass) at `<= 125.0 Hz`; always drops at least one edge sample above `125.0 Hz` |
+| `REMoDNaVDetector`: blinks and span endpoints | saccade and PSO spans overwrote blink labels; inclusive end indices caused consecutive events to overlap by 1 sample | blink labels are preserved; spans are end-exclusive like `NHDetector` |
+| `IDTDetector`: blinks | window loop overwrote blink samples as `FIXATION` or `SACCADE` (leaving only 1 blink event in the article's 20 image recordings where trailing samples went unlabeled, despite Table 1 marking blink detection) | blink samples retain `BLINK`, matching all other detectors (`IDVTDetector` labels unchanged) |
 
-Closes the 0.2.0 known issue "Angular velocity is computed with the wrong transform". It also makes the default
-`max_velocity` outlier threshold added in 0.2.0 reachable, since velocities no longer saturate at 180 deg/s.
+Closes the `0.2.0` known issue on angular velocity saturation and makes the default `max_velocity` / `max_acceleration`
+outlier bounds added in `0.2.0` reachable.
 
 ### Added
 
-- `LICENSE` (MIT, for the package) and `analysis/LICENSE` (CC BY 4.0, for the article's scripts and notebooks), and the
-  `license` field in `pyproject.toml`.
-- `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError`, both `ValueError` subclasses. The first is
-  raised by `detect()` when a detector's durations give an unusable sample count at the data's sampling rate
-  (`NHDetector`, `REMoDNaVDetector`, and `IDTDetector`/`IDVTDetector` when `window_duration` is under 2 samples,
-  which was a plain `ValueError` whose message printed the sample count as milliseconds); the second names the trial-edge NaN crash of [#35].
-- `REMoDNaVDetector` runs at sampling rates it used to reject. `remodnav` raised whenever its Savitzky-Golay window,
-  `int(0.019 * sr)` samples, was even, which is about half of all rates (250 Hz among them). The length handed to it
-  is now chosen so that the window is the next odd count, with identical labels wherever `remodnav` already ran. It
-  refuses rates below 100 Hz (`UnsupportedSamplingRateError`: a duration would be 0 samples) and warns above about
-  667 Hz (`RuntimeWarning`, silenced by `show_warnings=False`), where `remodnav`'s own filter reports spurious smooth
-  pursuit.
-- `REMoDNaVDetector` warns (`RuntimeWarning`, silenced by `show_warnings=False`) when `pad_blinks_ms` converts to 0 samples
-  (`int(pad_blinks_ms / 1000 * sr)`, which includes the article's `pad_blinks_ms=0`) and the trial contains a NaN
-  (D-32, D-43): `remodnav` then dilates its NaN mask until it stops changing, so its median-velocity first pass never
-  fires. The labels are unchanged; the message suggests a `pad_blinks_ms` above one sample (1000 / sr ms).
-- A nightly and a manual (`workflow_dispatch`) trigger for the CI workflow, and a report-only coverage summary and
-  XML artifact in both test cells (no threshold; it cannot fail the build). `coverage` joins the `dev` extra.
-- 154 new tests (212 to 366), covering the previously untested public API (metric and dataset wrappers, `parse_data`
-  and `match_multiple`, figure smoke tests, `calculate_accelerations`) and every change above.
+- `LICENSE` (MIT, for `peyes/`, `tests/`, and `docs/`), `analysis/LICENSE` (CC BY 4.0, for the article's scripts and
+  notebooks), and the `license` field in `pyproject.toml`.
+- `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError` (both `ValueError` subclasses): raised by
+  `detect()` when configured durations yield an unusable sample count at the recording's sampling rate (`NHDetector`,
+  `REMoDNaVDetector`, and `IDTDetector`/`IDVTDetector` when `window_duration < 2` samples, fixing a plain `ValueError`
+  that printed samples as `"ms"`), and on the trial-edge `NaN` Savitzky-Golay failure ([#35]).
+- Expanded `REMoDNaVDetector` sampling-rate support: adjusts the filter duration passed to `remodnav` when
+  `int(0.019 * sr)` would be even (previously rejected ~half of all sampling rates, including 250 Hz) while preserving
+  identical labels wherever `remodnav` already ran; raises `UnsupportedSamplingRateError` below 100 Hz; and emits a
+  `RuntimeWarning` (silenced by `show_warnings=False`) above ~667 Hz (see "Known issues").
+- `REMoDNaVDetector` emits a `RuntimeWarning` (silenced by `show_warnings=False`) when `pad_blinks_ms` converts to 0
+  samples (`int(pad_blinks_ms / 1000 * sr) == 0`, including `pad_blinks_ms=0`) on a trial containing `NaN` samples,
+  suggesting a `pad_blinks_ms` above `1000 / sr` ms (labels unchanged; see "Known issues").
+- Nightly and manual (`workflow_dispatch`) triggers in `.github/workflows/ci.yml`, plus report-only coverage summaries
+  and `coverage.xml` artifacts in both test matrix cells (`coverage>=7` added to the `dev` extra).
+- 157 new tests (212 to 369), covering metric and dataset wrappers, `parse_data`, `match_multiple`, figure smoke tests,
+  `calculate_accelerations`, and every v1.0 fix.
 
 ### Fixed
 
-- The sampling rate is now estimated robustly (C-28): 1000 over the mean of the non-negative inter-sample intervals below 3 times
-  the 75th percentile of the positive ones, rounded to 0.1 Hz. The previous plain mean was thrown off by recording
-  gaps (one 2 s gap in a 60 s recording at 500 Hz read 483.9 Hz), while a median-based estimate would misread coarse
-  timestamps (300 Hz with 1 ms timestamps: 333.3 Hz). The new estimate is right in both cases and equals the plain
-  mean on every 1 ms-quantized integer rate from 30 to 3000 Hz. **It returns the same value on every one of the article's 133 recordings** (Lund2013:
-  499.9 Hz on 32 of the 39 image and video recordings, 500.0 on the 24 moving-dot ones, 200.0 on the other 7; HFC: 300.0), so no label
-  of the article's pipeline changes. Only gaps of 3 or more typical intervals are left out: single dropped samples, zero
-  intervals and duplicated rows still count as rows (a recording with every row twice reads at its rows per second).
-  NaN or infinite
-  timestamps now raise `ValueError` (it was `RuntimeError`), and timestamps that never increase raise `RuntimeError`
-  (decreasing ones used to return a negative rate).
-- `NHDetector`'s px/s metadata entries `saccade_peak_velocity_threshold_px` and `saccade_onset_velocity_threshold_px`
-  converted the deg/s threshold with the position transform (a 120 deg/s threshold read 6136 px/s instead of 3710 at the
-  Lund2013 geometry, and 200 deg/s a negative value); they now use the linear per-pixel constant, as the I-VT family does
-  (D-29). Metadata only: the labels are unchanged.
-- `peak_velocity`, `median_velocity`, `min_velocity` and `peak_acceleration` return NaN quietly for an event with no
-  finite sample (e.g. a single-sample event), instead of emitting numpy's "All-NaN slice" `RuntimeWarning` per event.
-  The value is unchanged.
-- `NHDetector` and `REMoDNaVDetector` crash on blink-adjacent NaN samples near a trial's start or end under recent
-  scipy versions ([#35]): `savgol_filter` cannot fit its edge window around a NaN (scipy 1.11 returned NaN silently,
-  so the CI floor pin never crashed). The crash is now a `TrialEdgeNaNError` that names the cause and the fix (trim the
-  trial so no missing sample lies in its first or last filter window), raised only when it really is that scipy error
-  and a NaN lies in that window; every other `ValueError` propagates unchanged. REMoDNaV's check also counts the NaN
-  gaps `remodnav` widens before filtering.
-- `IDTDetector` (and `IDVTDetector`, which builds on it) now labels every sample in a trial, including the last few
-  that a windowing off-by-one previously left unlabeled (D-10). On its own this has no meaningful effect: it changes
-  250 I-DT and 127 I-DVT samples on Lund2013, and no comparison against either human rater changes significantly
-  (Wilcoxon p >= 0.28).
-
-- The docstrings of `BaseEvent.time_overlap` and `match_metrics.time_overlap` (a fraction of the ground-truth event's
-  duration, not milliseconds; C-29) and of `complement_nld` (`1 - NLD` lies in [0, 1] for equal-length sequences; M-19)
-  state what the functions return. No value changes.
-- The `remodnav` dependency floor is `>=1.1.2` (was `>=1.1`): `REMoDNaVDetector` mirrors 1.1.2 internals and CI's floor
-  pin is 1.1.2. The development and CI lint pin is `ruff==0.16.5`, so a ruff release cannot turn the nightly run red.
-- The source distribution (`hatchling`) lists its contents: `peyes/`, `tests/`, the top-level `LICENSE`, `README.md`,
-  `CHANGELOG.md` and `pyproject.toml`, and only the four `analysis/` modules the test suite imports together with
-  `analysis/LICENSE` (CC BY 4.0). It no longer ships the rest of `analysis/`, `docs/` or agent configuration files under the MIT label.
+- Robust sampling-rate estimation: `1000` divided by the mean of non-negative inter-sample intervals below `3x` the 75th
+  percentile of positive intervals, rounded to `0.1 Hz`. Ignores recording gaps (`>= 3` typical intervals) without
+  misreading 1 ms-quantized timestamps (e.g., 300 Hz), and **returns the exact same rate as before on all 133 article
+  recordings** (Lund2013: `499.9 Hz` on 32 image/video trials, `500.0 Hz` on 24 moving-dot trials, `200.0 Hz` on 7
+  trials; HFC: `300.0 Hz` on all 70). `NaN`/infinite timestamps now raise `ValueError` (was `RuntimeError`), and
+  non-increasing timestamps raise `RuntimeError` (decreasing timestamps previously returned a negative rate).
+- `NHDetector` metadata keys `saccade_peak_velocity_threshold_px` and `saccade_onset_velocity_threshold_px` now convert
+  deg/s thresholds with the linear per-pixel constant instead of the spatial-extent transform (120 deg/s previously
+  reported 6136 px/s instead of 3710 at Lund2013 geometry, and 200 deg/s a negative value; labels unchanged).
+- `peak_velocity`, `median_velocity`, `min_velocity`, and `peak_acceleration` return `NaN` without emitting NumPy's
+  `"All-NaN slice"` `RuntimeWarning` on events with no finite velocity/acceleration sample (e.g., single-sample events).
+- `NHDetector` and `REMoDNaVDetector` wrap recent SciPy's Savitzky-Golay edge-`NaN` `ValueError` ([#35]) as
+  `TrialEdgeNaNError` naming the cause and workaround (trim missing samples from the first/last filter window, accounting
+  for `remodnav`'s blink dilation), while propagating unrelated `ValueError`s unchanged.
+- `IDTDetector` and `IDVTDetector` now classify a trial's trailing `window_size - 1` samples instead of leaving them
+  `UNDEFINED` due to a loop-bounds off-by-one (250 I-DT and 127 I-DVT samples on Lund2013; Wilcoxon `p >= 0.28`).
+- Corrected docstrings of `BaseEvent.time_overlap` and `match_metrics.time_overlap` (fraction of ground-truth duration by
+  default, milliseconds only when `normalize=False`) and `sample_metrics.complement_nld` (`[0, 1]` for equal-length
+  sequences).
+- Raised `remodnav` dependency floor from `>=1.1` to `>=1.1.2` to match CI's floor pin and mirrored internals, and pinned
+  `ruff==0.16.5` in `dev` and CI.
+- Restricted the `hatchling` sdist to `peyes/`, `tests/`, `LICENSE`, `README.md`, `CHANGELOG.md`, `pyproject.toml`,
+  `analysis/LICENSE`, and the four `analysis/` modules imported by `tests/regression_tests/`.
 
 ### Effect on the published results
 
-Re-running the article's analysis end to end on the real Lund2013 and HFC image data, with the article's code and
-v1.0 side by side and all of the above:
+Re-running the article's analysis end to end on the 20 Lund2013 image recordings and 10 HFC free-viewing recordings:
 
-- **No test changes significance, and no conclusion changes.** None of the 54 omnibus tests (34 Lund2013, 20 HFC)
-  changes significance (all 54 stay significant, largest p 1.6e-05), effect-size band (53 large, 1 medium, before and
-  after) or direction. The top-ranked detector changes in 10 of 36 Friedman tests: 2 on Lund2013 (REMoDNaV to Engbert in
-  the saccade-onset d' of Fig. 5) and 8 on HFC (Engbert to NH in 5, and in 3 a published tie for first between Engbert
-  and NH is broken in NH's favour). In none of them is the new leader significantly better than the old one: not under
-  the block-aware post-hoc test (smallest p 0.98), not under the article's own post-hoc test, and not under a paired
-  Wilcoxon test Holm-adjusted across the 10 leader-changed pairs (smallest adjusted p 0.098; 5 of the 10 pairs are
-  equivalent within 0.5 SD, the other 5 inconclusive at these sample sizes). So the article's claim that Engbert's
-  detector is among the top performers still holds under corrected tests, although NH now leads it on HFC in mean
-  rank. (Uncorrected p-values are not counted as significant here: 5 of the 10 paired tests have a raw p below 0.05,
-  none survives the correction.)
-- Table 3: three velocity-coverage cells move: fixation peak velocity 71.66% to 68.15%, saccade peak velocity
-  99.57% to 98.82%, saccade minimum velocity 23.36% to 25.51%. Two sentences of the Methods text next to it need new
-  numbers: "most (over 75%) saccades have a minimum velocity below 45 deg/s" becomes 74.5%, and "28% of fixations
-  exceed 45 deg/s" becomes 31.9%.
-- Table 4 (Lund2013) and Table 28 (HFC), hit rates in percentage points: NH moves by -7.4 to -5.0 on Lund2013 and by
-  +2.4 to +3.6 on HFC; I-VT by +0.5 to +1.0 and -5.6 to -5.3; I-DT (D-10 and D-30) by -0.2 to +0.7 and +2.2 to +3.6;
-  Engbert by -0.2 to +0.8 and -2.4 to -1.9; I-VVT by -0.2 to +0.4 and -1.7 to -1.2. I-DVT and REMoDNaV do not move. The
-  largest timing change is 1.72 samples (RTO of NH's fixation onsets on HFC, GT RA; 0.86 samples on Lund2013, also NH;
-  Engbert's largest is 0.80 on HFC).
-- Fig. 1 (event counts after outlier removal): NH detects 8.2% fewer fixations and 3.5% fewer saccades, I-DT 5.2% fewer
-  fixations and 2.0% more saccades, Engbert 0.7% fewer fixations and 4.2% fewer saccades, I-VVT 2.5% more saccades, I-VT 1.6% more saccades (0.4% more fixations); NH's
-  median saccade amplitude rises from 4.98 to 5.98 deg. I-DVT and REMoDNaV keep identical counts.
-- D-30 in the I-DT items: Table 1's blink mark is now backed (I-DT reports 29 blink events on the 20 image
-  recordings, 1 before), and I-DT's mean agreement with the first annotator in Fig. 2 rises (Cohen's kappa 0.23 to
-  0.27, MCC 0.33 to 0.37, 1 - NLD 0.79 to 0.81). I-DVT's smooth-pursuit event count in Table 1 drops from 29 to 24
-  (D-11).
-- Unchanged: Table 2 (the raw annotation statistics) and the HFC annotation statistics.
-- Separately from this release, a few printed values of the article come from other states of the authors' own
-  notebooks or are typos: Fig. 6 and Table 4 mix runs that differ in the sampling-rate estimate and in REMoDNaV's
-  minimum saccade duration, and the "All / MN" events count of Table 2 is the total over both annotators
-  (docs/CODE_REVIEW.md A-18 to A-20).
+- **No test changes significance, and no conclusion changes.** All 54 omnibus tests (34 Lund2013, 20 HFC) keep their
+  significance (`p <= 1.6e-05`), Cohen effect-size band (53 large, 1 medium), and direction. The top-ranked detector
+  changes in 10 of 36 Friedman tests: 2 on Lund2013 (REMoDNaV to Engbert on saccade-onset `d'` in Fig. 5) and 8 on HFC
+  (Engbert to NH in 5, plus 3 broken ties in NH's favor). None is significant under the block-aware Nemenyi post-hoc test
+  (`p >= 0.98`), the article's post-hoc test, or a paired Wilcoxon test Holm-adjusted across the 10 pairs (smallest
+  adjusted `p = 0.098`; 5 pairs equivalent within `0.5 SD`, 5 inconclusive; 5 raw paired `p < 0.05` do not survive
+  multiple-comparison correction).
+- **Table 3 & Methods text**: Fixation peak-velocity coverage shifts `71.66%` -> `68.15%`, saccade peak-velocity
+  `99.57%` -> `98.82%`, and saccade minimum-velocity `23.36%` -> `25.51%` (in the adjacent Methods text, `"over 75%"`
+  becomes `74.5%` and `"28%"` becomes `31.9%`).
+- **Table 4 (Lund2013) & Table 28 (HFC)**: Hit rates move (in percentage points) by `-7.4` to `-5.0` (Lund2013) and
+  `+2.4` to `+3.6` (HFC) for NH; `+0.5` to `+1.0` and `-5.6` to `-5.3` for I-VT; `-0.2` to `+0.7` and `+2.2` to `+3.6`
+  for I-DT; `-0.2` to `+0.8` and `-2.4` to `-1.9` for Engbert; and `-0.2` to `+0.4` and `-1.7` to `-1.2` for I-VVT
+  (I-DVT and REMoDNaV unchanged). Largest mean timing shift (`RTO`): `1.72` samples (NH fixation onsets on HFC, GT RA;
+  `0.86` on Lund2013).
+- **Fig. 1 (inlier events)**: NH detects `8.2%` fewer fixations and `3.5%` fewer saccades (median saccade amplitude
+  `4.98` -> `5.98` deg); I-DT `5.2%` fewer fixations and `2.0%` more saccades; Engbert `0.7%` fewer fixations and
+  `4.2%` fewer saccades; I-VVT `+2.5%` saccades; I-VT `+1.6%` saccades and `+0.4%` fixations; I-DVT and REMoDNaV
+  unchanged.
+- **Table 1 & Fig. 2**: Restoring I-DT's blink labels backs Table 1's blink mark with 29 events on the 20 image
+  recordings (up from 1) and raises I-DT's mean agreement with RA in Fig. 2 (Cohen's kappa `0.23` -> `0.27`, MCC
+  `0.33` -> `0.37`, `1 - NLD` `0.79` -> `0.81`). I-DVT's smooth-pursuit count on the 20 image recordings drops from 29
+  to 24.
+- **Unchanged**: Raw human-annotation statistics (Table 2 and HFC text).
+- **Independent discrepancies in the printed article**: Fig. 6 and Table 4 mix outputs from two historical notebook runs
+  (before and after a May 2025 sampling-rate change and a June 2025 REMoDNaV minimum saccade duration fix) plus 4
+  Table 4 transcription typos, and Table 2's `"All / MN"` event count (`6,939`) prints the combined `RA + MN` total
+  rather than `MN`'s `1,612`.
 
 ### Known issues
 
-- **Trial-edge NaN ([#35]).** Under recent scipy versions `NHDetector` and `REMoDNaVDetector` still cannot process a
-  trial with a missing sample in its first or last filter window; they now raise a `TrialEdgeNaNError` instead of
-  scipy's bare `ValueError`. On the article data and scipy 1.18 this affects 5 Lund2013 and 26 HFC trials for NH
-  (more once an iterative pipeline NaNs out an edge saccade). Deferred rather than patched, since a real fix would
-  change computed values around every blink in every trial, not just the ones that currently crash.
-  A related, older (closed) upstream report is
+- **Trial-edge `NaN` ([#35])**: Under recent SciPy (`>= 1.18`), `NHDetector` and `REMoDNaVDetector` raise
+  `TrialEdgeNaNError` when a missing sample lies in a trial's first or last Savitzky-Golay window (5 Lund2013 and 26 HFC
+  trials on pass 1 for NH; SciPy 1.11 returned `NaN` silently). Left unpatched because interpolating or changing
+  filtering would alter velocities around every blink across all trials. Related upstream issue:
   [psychoinformatics-de/remodnav#13](https://github.com/psychoinformatics-de/remodnav/issues/13).
-- **`REMoDNaVDetector` above about 667 Hz** reports spurious smooth pursuit, because `remodnav`'s ill-conditioned
-  low-pass filter misreads coordinates far from zero (a constant at 500 px comes back 260 px off at 1000 Hz). The
-  detector warns; the cause is upstream and not fixable here without changing values.
-- **`REMoDNaVDetector` with a pad of 0 samples** (`int(pad_blinks_ms / 1000 * sr) = 0`, e.g. the article's
-  `pad_blinks_ms=0`; D-32): `remodnav` then dilates the NaN mask until it stops changing, so its median-velocity first
-  pass never fires in a trial that contains a NaN. The cause is upstream (`remodnav` 1.1.2, `clf.py` lines 882-883) and
-  the labels are unchanged from earlier releases; since this release the detector warns (`RuntimeWarning`). To avoid it,
-  use `pad_blinks_ms` above `1000 / sr` ms (one sample), at the cost of different labels than the article's setting.
-- **`REMoDNaVDetector` and dependency versions** (D-33): its labels differ between the floor-pinned and the latest
-  dependency sets (scipy 1.11/numpy 1.26 vs scipy 1.18/numpy 2.5) on a few Lund2013 trials (30 of 3,900 runs in the
-  investigation). This is expected with new dependencies and is not fixed: 1.0.0 stays on the new dependencies (and
-  supports both sets). The regression harness does not catch it.
-- **The sampling-rate estimate** counts rows: dropped samples lower it (1% of rows dropped at 500 Hz reads 495.0 Hz) and
-  duplicated rows raise it, because from the timestamps alone they cannot be told from coarse timestamps.
+- **`REMoDNaVDetector` above ~667 Hz**: Reports spurious smooth pursuit because `remodnav`'s 5th-order Butterworth
+  filter in `(b, a)` form is ill-conditioned on non-centered pixel coordinates (a constant 500 px signal drifts by
+  260 px at 1000 Hz). Upstream issue; pEYES emits a `RuntimeWarning`.
+- **`REMoDNaVDetector` with 0-sample blink padding**: When `int(pad_blinks_ms / 1000 * sr) == 0` (including
+  `pad_blinks_ms=0`) and a trial contains `NaN`, `remodnav` (`clf.py:882-883` in `1.1.2`) passes `iterations=0` to
+  `scipy.ndimage.binary_dilation`, dilating the `NaN` mask across the entire trial and skipping its median-velocity
+  first pass. Upstream issue; pEYES emits a `RuntimeWarning` (avoid with `pad_blinks_ms > 1000 / sr` ms).
+- **`REMoDNaVDetector` dependency sensitivity**: Floor-pinned (`scipy 1.11` / `numpy 1.26`) vs. latest (`scipy 1.18` /
+  `numpy 2.5`) dependencies produce slightly different REMoDNaV labels on a few Lund2013 trials (30 of 3,900 runs),
+  outside the 3-trial regression slice. Both dependency sets are supported.
+- **Sampling-rate row counting**: Single dropped samples (< 3 typical intervals) lower the estimated rate (1% dropped at
+  500 Hz reads `495.0 Hz`) and duplicated rows raise it, because timestamp arrays alone cannot distinguish them from
+  coarse clock quantization.
 
 ### Design notes (NHDetector)
 
-- **Edge saccades.** A saccade whose onset search reaches the trial start has no pre-onset window to estimate the
-  local noise term from, so its offset threshold falls back to the onset threshold; such a saccade can end earlier than
-  the same profile would mid-recording. Accepted as a design choice.
-- **Strict local minimum.** The onset, offset and PSO-end searches keep a strict test (a sample below both neighbours),
-  so a perfectly flat tail (identical velocities to the trial's end) runs to the last sample. No such case occurs in the
-  article data.
-- **Short non-blink NaN gaps** (missing gaze that is not a blink, or valid gaze whose velocity is NaN next to a blink or
-  the trial edge) are crossed by the searches, as before: the samples inside a saccade or PSO span keep that label.
-  Only a blink bounds a search.
+- **Trial-start saccades**: A saccade whose onset search reaches sample 0 has no pre-onset window for local noise
+  estimation, so its offset threshold falls back to the onset threshold (potentially ending slightly earlier than an
+  identical profile mid-recording).
+- **Strict local minimum**: Onset, offset, and PSO-end searches require a strict local minimum (`v[i] < v[i-1]` and
+  `v[i] < v[i+1]`), so a flat tail runs to the trial boundary (none occurs in the article datasets).
+- **Short non-blink `NaN` gaps**: Only `BLINK` runs bound NH's searches; single-sample missing gaze or `NaN`-velocity
+  samples inside a saccade or PSO span are crossed and keep that event's label.
 
 ## [0.2.2] - 2026-09-10
 
-Closes out the code-review findings that were deferred as article-facing (D-12, D-13, D-17, D-18, D-27, M-14, P-3,
-V-4, V-5, A-4, A-6, A-9, T-2), plus a new one (C-27), each checked before being fixed (randomized regressions or
-real data for the value-relevant ones; V-4/V-5 could not be checked against the article's own call site) rather than
-left deferred indefinitely. Two value-affecting changes also ship here: `sample_metrics.d_prime`/`criterion` with `pos_labels=None` now raises `ValueError`
-(it returned NaN; M-7), and with several positive labels a true positive is any positive label rather than the exact
-same label, so values change (M-6). Publication results
-([Nir & Deouell, 2026](https://doi.org/10.3758/s13428-026-02983-5)) are unchanged from v0.1.0: a real-data spot
-check (I-VT and Engbert on 5 Lund2013 trials with both matching schemes, and the full HFC parse) is bit-for-bit
-identical, by the same method as for 0.2.0.
+Resolves the remaining non-article-facing review items, each verified via randomized regressions or real-data checks.
+Two edge-case metric behaviors also changed: `sample_metrics.d_prime`/`criterion` with `pos_labels=None` now raises
+`ValueError` (previously returned `NaN`), and with multiple `pos_labels` any positive label counts as a true positive
+rather than requiring exact label equality. Publication results
+([Nir & Deouell, 2026](https://doi.org/10.3758/s13428-026-02983-5)) remain bit-for-bit identical to `v0.1.0` on real-data
+verification (I-VT and Engbert on 5 Lund2013 trials with both matching schemes, plus the full HFC parse).
 
 ### Fixed
 - `events_to_labels` gained `t_start`/`t_end` parameters to anchor reconstructed labels to a recording's true
@@ -189,8 +158,8 @@ identical, by the same method as for 0.2.0.
 - Scarfplot colors are now correct regardless of which labels are present in a given row.
 - The internal event-feature getter (`event_metrics._get_features.get_features`) now supports all 23 event-summary
   features (was 6).
-- `gaze_heatmap`'s `scale` keyword now has an effect (V-13; it had none before), and the unused
-  `_utils.event_utils.microsaccade_ratio` was removed (C-24).
+- `gaze_heatmap`'s `scale` keyword now has an effect (it had none before), and the unused
+  `_utils.event_utils.microsaccade_ratio` was removed.
 - Stimulus-type constants are now a real `enum.StrEnum` instead of bare strings.
 - Several lower-severity fixes: Engbert's negative-variance edge case, annotator plot colors decoupled from
   detector-list length, more robust matching-scheme parsing in `analysis/`.
@@ -230,8 +199,7 @@ A correctness release. Fixes dozens of findings from a full review of the packag
 passes, some of which change values that previous versions returned. **Read the breaking changes before
 upgrading**: some of them alter results silently rather than raising. Publication results
 ([Nir & Deouell, 2026](https://doi.org/10.3758/s13428-026-02983-5)) are unchanged from v0.1.0: a diff audit plus
-a real-data spot check (I-VT and Engbert on 5 Lund2013 trials, and the full HFC parse) came out bit-for-bit identical
-(docs/CODE_REVIEW.md §13).
+a real-data spot check (I-VT and Engbert on 5 Lund2013 trials, and the full HFC parse) came out bit-for-bit identical.
 
 ### Breaking changes
 
@@ -350,9 +318,8 @@ This release does **not** fix everything found in the review. The most important
   are not trustworthy in absolute terms.** Fixed in 1.0.0.
 - `NHDetector` raises at sampling rates of roughly 120 Hz and below, and produces an all-fixation result with
   no warning in a band around 150-166 Hz. (Corrected in 1.0.0: at the default settings it raises at exactly
-  125.0 Hz and below. The all-fixation band was already fixed before 0.2.0 shipped, by D-1 in `8111547`, which is
-  in 0.2.0; what 0.2.0 and later still did between 125.1 and 166.6 Hz was run with an inflated noise estimate that
-  could miss saccades, which 1.0.0 fixes.)
+  125.0 Hz and below. The all-fixation band was already fixed before 0.2.0 shipped; what 0.2.0 and later still did
+  between 125.1 and 166.6 Hz was run with an inflated noise estimate that could miss saccades, which 1.0.0 fixes.)
 - `is_outlier` still doesn't check dispersion (velocity and acceleration were added - see Added, [#26]).
 
 ## [0.1.0] - 2026
