@@ -3,6 +3,7 @@ import plotly.graph_objects as go
 
 import peyes._utils.visualization_utils as vis_utils
 from peyes._DataModels.EventLabelEnum import EventLabelEnum, EventLabelSequenceType
+from peyes._utils.event_utils import parse_label
 
 
 def scarfplot_comparison_figure(
@@ -34,7 +35,7 @@ def scarfplot_comparison_figure(
     fig.update_layout(
         title=kwargs.get("title", "Scarfplot Comparison"),
         yaxis=dict(
-            range=[0, 1 + scarf_spacing * scarf_height * (num_scarfs - 1)],
+            range=[0, scarf_height + scarf_spacing * scarf_height * max(0, num_scarfs - 1)],
             tickmode='array',
             tickvals=[(scarf_spacing * i + 0.5) * scarf_height for i in range(num_scarfs)],
             ticktext=names,
@@ -70,24 +71,20 @@ def add_scarfplot_to_figure(
     """
     if len(t) != len(labels):
         raise ValueError(f"Length mismatch: len(t)={len(t)} != {len(labels)}=len(labels)")
+    parsed_labels = [parse_label(l) for l in labels]
     label_colors = vis_utils.get_label_colormap(label_colors)
-    # V-4/V-5: band colors over the full, fixed EventLabelEnum range (matching zmin/zmax below), not just the
-    # labels present in this row. `get_label_colormap` also carries non-label keys (detector/annotator names,
-    # reused from the same default colormap) - filter to real labels only, keeping all 6 regardless of presence,
-    # so band placement never depends on which labels happen to appear in this particular row's data.
     label_colors = {k: v for k, v in label_colors.items() if isinstance(k, EventLabelEnum)}
-    present_labels = sorted(k for k in label_colors if k in labels)   # for the colorbar legend only
+    present_labels = sorted(k for k in label_colors if k in parsed_labels)
     colormap, all_centers = _discrete_colormap(label_colors)
-    # # Normalize tick centers to [0, 1]
-    # see https://community.plotly.com/t/heatmap-colorbar-displays-ticks-in-incorrect-locations/84278/3?u=jonnir
-    all_centers = all_centers * colorbar_length * (np.max(all_centers) - np.min(all_centers)) / len(all_centers)
+    zmin, zmax = int(min(EventLabelEnum)), int(max(EventLabelEnum))
+    all_centers = zmin + all_centers * (zmax - zmin) / len(all_centers)
     tick_centers = all_centers[present_labels]
     scarfplot = go.Heatmap(
-        x=t,
+        x=np.asarray(t, dtype=float),
         y=[bottom, top],
-        z=[np.asarray(labels, dtype=np.int8)],  # D-27: dtype=EventLabelEnum isn't a real numpy dtype
-        zmin=min(EventLabelEnum),
-        zmax=max(EventLabelEnum),
+        z=[np.asarray(parsed_labels, dtype=np.int8)],
+        zmin=zmin,
+        zmax=zmax,
         colorscale=colormap,
         colorbar=dict(
             len=colorbar_length,

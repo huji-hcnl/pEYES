@@ -10,7 +10,6 @@ from plotly.subplots import make_subplots
 
 import peyes._DataModels.config as _cnfg
 import peyes._utils.constants as _cnst
-from peyes._DataModels.EventLabelEnum import EventLabelEnum as _EventLabelEnum
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType as _UnparsedEventLabelType
 from peyes._utils.event_utils import parse_label as _parse_label
 
