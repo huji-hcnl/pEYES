@@ -41,7 +41,7 @@ pip install -e .
 
 Upgrading or reproducing [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5)? Version 1.0.0 fixes
 article-facing issues and therefore changes reported values; install `pip install "peyes<1"` to reproduce the article's
-pipeline, and see [Versioning](#versioning) and [CHANGELOG.md](CHANGELOG.md) for breaking changes and known issues.
+pipeline, and see [Versioning](#versioning) and [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md) for breaking changes and known issues.
 
 ## Usage
 pEYES is designed for scientific use by anyone with basic Python familiarity. Public functions and submodules carry
@@ -51,13 +51,13 @@ import peyes
 help(peyes.create_detector)
 help(peyes.event_metrics)
 ```
-For a step-by-step walkthrough of the entire public API, see the [User Guide](docs/User%20Guide/README.md) notebooks in
+For a step-by-step walkthrough of the entire public API, see the [User Guide](https://github.com/huji-hcnl/pEYES/blob/main/docs/User%20Guide/README.md) notebooks in
 `docs/User Guide/`.
 
 ## Citation & License
-The pEYES package (`peyes/`, `tests/`, and `docs/`) is distributed under the MIT License (see [LICENSE](LICENSE)).
+The pEYES package (`peyes/`, `tests/`, and `docs/`) is distributed under the MIT License (see [LICENSE](https://github.com/huji-hcnl/pEYES/blob/main/LICENSE)).
 The `analysis/` directory (the scripts and notebooks behind the article) and the article itself are licensed under
-CC BY 4.0 (see [analysis/LICENSE](analysis/LICENSE)). Individual datasets and upstream detection libraries carry their
+CC BY 4.0 (see [analysis/LICENSE](https://github.com/huji-hcnl/pEYES/blob/main/analysis/LICENSE)). Individual datasets and upstream detection libraries carry their
 own licenses; check each dataset's or detector's metadata before redistribution.
 
 If you use this package in your research, please cite [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5):
@@ -87,11 +87,12 @@ her assistance in publishing this package.
 [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. Releases 0.2.0 to 0.2.2
 fix non-article-facing bugs, improve performance, and add Python 3.14 support while **reproducing v0.1.0's detection,
 matching, and metric values bit-for-bit on the article's datasets and pipeline** (a few printed numbers in the paper
-come from earlier notebook runs or transcription typos; see [CHANGELOG.md](CHANGELOG.md)).
+come from earlier notebook runs or transcription typos; see [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md)).
 
 Version 1.0.0 deliberately **departs** from the article: it fixes the remaining code-review findings whose correction
 alters reported numbers (angular velocities, velocity-threshold conversions, and the Engbert, NH, REMoDNaV, I-DVT, and
-I-DT detectors). Re-running the article's full analysis under v1.0.0 changes none of its conclusions (no omnibus test
-changes significance, effect-size category, or direction; on HFC, NH ranks ahead of Engbert in 8 of 14 Friedman tests,
-never significantly after multiple-comparison correction), but numerical values differ. See [CHANGELOG.md](CHANGELOG.md)
+I-DT detectors). Re-running the article's full analysis under v1.0.0 changes none of its headline conclusions (no
+omnibus test changes significance or direction, and 52 of 54 keep their effect-size band; on HFC, NH ranks ahead of
+Engbert in 10 of 14 Friedman tests, never significantly in any seven-detector Nemenyi post-hoc test, `p >= 0.98`), but
+numerical values differ. See [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md)
 for the complete list of changes and their measured impact on the published results.
