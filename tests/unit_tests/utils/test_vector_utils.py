@@ -36,10 +36,16 @@ class TestVectorUtils(unittest.TestCase):
         obs = pair_boolean_arrays(arr1, arr2)
         exp = np.array([[0, 0], [2, 2]])
         self.assertTrue(np.array_equal(obs, exp))
+        pulse1 = np.zeros(11, dtype=bool)
+        pulse2 = np.zeros(11, dtype=bool)
+        pulse1[[0, 4, 8]] = True
+        pulse2[[2, 6, 10]] = True
+        self.assertTrue(np.array_equal(pair_boolean_arrays(pulse1, pulse2), np.array([[0, 2], [4, 6], [8, 10]])))
         self.assertRaises(ValueError, pair_boolean_arrays, [[True, False], [True, False]], [True, False])
         self.assertRaises(ValueError, pair_boolean_arrays, [True, False], [[True, False], [True, False]])
 
     def test_get_chunk_indices(self):
+        self.assertEqual([], get_chunk_indices([]))
         arr = [1, 1, 1, 2, 2, 3, 3, 3, 3]
         obs = get_chunk_indices(arr)
         exp = [np.array([0, 1, 2]), np.array([3, 4]), np.array([5, 6, 7, 8])]
@@ -54,8 +60,10 @@ class TestVectorUtils(unittest.TestCase):
         self.assertTrue(all([np.array_equal(o, e, equal_nan=True) for o, e in zip(obs, exp)]))
 
     def test_merge_chunks(self):
+        self.assertEqual(0, len(merge_chunks(np.array([]), 2)))
         arr = np.array([1, 1, 1, 1, 2, 2, 1, 1, 1])
         self.assertTrue(np.array_equal(merge_chunks(arr, 2), np.ones_like(arr)))
+        self.assertTrue(np.array_equal(merge_chunks(arr, 2, exclude_values={1}), arr))
         self.assertTrue(np.array_equal(merge_chunks(arr, 1), arr))
         arr = np.array([1, 1, 1, 1, 2, 2, 3, 3, 3])
         self.assertTrue(np.array_equal(merge_chunks(arr, 2), arr))
@@ -64,6 +72,7 @@ class TestVectorUtils(unittest.TestCase):
         self.assertRaises(ValueError, merge_chunks, np.array([1, 2, 3]), -1)
 
     def test_reset_short_chunks(self):
+        self.assertEqual(0, len(reset_short_chunks(np.array([]), 2, 0)))
         arr = np.array([1, 1, 1, 1, 2, 2, 1, 1, 1])
         self.assertTrue(np.array_equal(reset_short_chunks(arr, 3, 0), np.array([1, 1, 1, 1, 0, 0, 1, 1, 1])))
         self.assertTrue(np.array_equal(reset_short_chunks(arr, 2, 0), arr))
