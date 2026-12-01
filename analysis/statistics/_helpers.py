@@ -149,7 +149,10 @@ def friedman_nemenyi(
     Run the Friedman test with Nemenyi's paired Friedman post-hoc test for multiple comparisons, for each
     (metric, GT labeler) pair on listwise-complete trial blocks.
     """
-    friedman_test = lambda vals: stats.friedmanchisquare(*vals, nan_policy='omit')
+    def _friedman_complete_blocks(vals: Sequence[Sequence[float]]):
+        matrix = np.column_stack([np.asarray(v, dtype=float) for v in vals])
+        complete = matrix[~np.isnan(matrix).any(axis=1)]
+        return stats.friedmanchisquare(*[complete[:, j] for j in range(complete.shape[1])])
 
     def _nemenyi_friedman_blocks(vals: Sequence[Sequence[float]]) -> pd.DataFrame:
         block_df = pd.DataFrame({i: np.asarray(v, dtype=float) for i, v in enumerate(vals)}).dropna(axis=0, how="any")
@@ -158,7 +161,7 @@ def friedman_nemenyi(
         return sp.posthoc_nemenyi_friedman(block_df)
 
     q_stat, p_vals, nemenyi_p_vals, Ns = _statistical_analysis(
-        data, gt_cols, friedman_test, _nemenyi_friedman_blocks, paired_blocks=True
+        data, gt_cols, _friedman_complete_blocks, _nemenyi_friedman_blocks, paired_blocks=True
     )
     return q_stat, p_vals, nemenyi_p_vals, Ns
 

@@ -463,12 +463,16 @@ class BaseEvent(ABC):
     @property
     def x_dispersion(self) -> float:
         """  Returns the horizontal dispersion of the event (visual degree units)  """
+        if np.isnan(self._x).all():
+            return np.nan
         return pixels_to_visual_angle(np.nanmax(self._x) - np.nanmin(self._x), self._viewer_distance, self._pixel_size)
 
     @final
     @property
     def y_dispersion(self) -> float:
         """  Returns the vertical dispersion of the event (visual degree units)  """
+        if np.isnan(self._y).all():
+            return np.nan
         return pixels_to_visual_angle(np.nanmax(self._y) - np.nanmin(self._y), self._viewer_distance, self._pixel_size)
 
     @final
