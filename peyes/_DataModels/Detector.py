@@ -1499,6 +1499,7 @@ class REMoDNaVDetector(BaseDetector):
         Andersson et al. (2017). The original REMoDNaV article (Dar et al. 2021) uses 50ms threshold.
     :param min_blink_duration: the minimum duration of a blink (ms), default is 20 ms
     :param max_pso_duration: the maximum duration of a PSO (ms), default is 40 ms (matching Dar et al., 2021).
+    :param show_warnings: if True, emits warnings during REMoDNaV detection, default is True.
     """
 
     _ARTICLES = [
