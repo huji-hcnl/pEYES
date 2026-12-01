@@ -73,10 +73,14 @@ class BaseDetector(ABC):
             t: np.ndarray,
             x: np.ndarray,
             y: np.ndarray,
-            viewer_distance_cm: float,
-            pixel_size_cm: float,
-    ) -> (EventLabelSequenceType, dict):
+            viewer_distance_cm: Optional[float] = None,
+            pixel_size_cm: Optional[float] = None,
+    ) -> Tuple[EventLabelSequenceType, dict]:
         start_time = time.time()
+        if viewer_distance_cm is None:
+            viewer_distance_cm = cnfg.VIEWER_DISTANCE
+        if pixel_size_cm is None:
+            pixel_size_cm = cnfg.SCREEN_MONITOR[cnst.PIXEL_SIZE_STR]
         if not np.isfinite(viewer_distance_cm) or viewer_distance_cm <= 0:
             raise ValueError("Viewer distance must be a positive finite number")
         if not np.isfinite(pixel_size_cm) or pixel_size_cm <= 0:
@@ -86,27 +90,23 @@ class BaseDetector(ABC):
             warnings.warn(
                 "`t` is not strictly monotonically increasing; sampling-rate-derived values may be off", stacklevel=2
             )
-        # reset rather than update-only, so metadata from a previous detect() call on this instance can't
-        # leak into this call's result (D-20) - currently a no-op in practice since every _detect_impl only
-        # ever writes a fixed, unconditional set of keys, but that's incidental, not guaranteed.
         self._metadata = {}
         self._sr = calculate_sampling_rate(t)
         self._check_sampling_rate()
-        # D-27: a real int dtype instead of `object` (holding EventLabelEnum instances) - int8 covers
-        # EventLabelEnum's 6 values with room to spare. Every array op downstream (==, boolean-mask
-        # assignment, np.diff-based chunking in merge_chunks/reset_short_chunks) works identically either
-        # way; `parse_label` (called at the very end of this method) already normalizes numpy int scalars of
-        # any dtype into real EventLabelEnum objects before this function returns, verified directly.
         labels = np.full_like(t, EventLabelEnum.UNDEFINED, dtype=np.int8)
         is_blink = self._detect_blinks(x, y)
-        # detect blinks and replace blink-samples with NaN
         labels[is_blink] = EventLabelEnum.BLINK
-        x_copy, y_copy = copy.deepcopy(x), copy.deepcopy(y)
-        x_copy[is_blink] = np.nan
-        y_copy[is_blink] = np.nan
+        x_copy, y_copy = x.copy(), y.copy()
+        raw_missing = np.isnan(x_copy) | np.isnan(y_copy)
+        if not np.isnan(self._missing_value):
+            raw_missing = raw_missing | (x_copy == self._missing_value) | (y_copy == self._missing_value)
+        x_copy[is_blink | raw_missing] = np.nan
+        y_copy[is_blink | raw_missing] = np.nan
         labels = self._detect_impl(t, x_copy, y_copy, labels, viewer_distance_cm, pixel_size_cm)
-        labels = merge_chunks(labels, self.min_event_samples)
         labels = reset_short_chunks(labels, self.min_event_samples, EventLabelEnum.UNDEFINED)
+        labels = merge_chunks(
+            labels, max(0, self.min_event_samples - 1), exclude_values={EventLabelEnum.UNDEFINED}
+        )
         labels = [parse_label(l) for l in labels]
         self._metadata.update({
             cnst.SAMPLING_RATE_STR: self.sr,
@@ -186,7 +186,7 @@ class BaseDetector(ABC):
         """ List of articles to cite when using this detector """
         if not cls._ARTICLES:
             raise AttributeError(f"Class {cls.__name__} must implement class attribute `_{cnst.ARTICLES_STR}`")
-        return cls._ARTICLES
+        return list(cls._ARTICLES)
 
     @classmethod
     @final
@@ -213,25 +213,22 @@ class BaseDetector(ABC):
         :param y: y-coordinates
         :return: boolean array indicating blink candidates
         """
-        is_blink = np.zeros_like(x, dtype=bool)
-        # identify samples where x or y are missing as blinks
-        is_missing_x = np.isnan(x) if np.isnan(self.missing_value) else x == self.missing_value
-        is_missing_y = np.isnan(y) if np.isnan(self.missing_value) else y == self.missing_value
-        is_blink[is_missing_x | is_missing_y] = True
-        # merge consecutive blinks if they are close enough to each other:
-        is_blink = merge_chunks(is_blink, self.min_event_samples)
-        # ignore blinks if they are shorter than the minimum event duration:
+        is_blink = np.isnan(x) | np.isnan(y)
+        if not np.isnan(self.missing_value):
+            is_blink = is_blink | (x == self.missing_value) | (y == self.missing_value)
         is_blink = reset_short_chunks(is_blink, self.min_event_samples, False)
-        # pad remaining blinks by the given amount:
+        is_blink = merge_chunks(is_blink, max(0, self.min_event_samples - 1), exclude_values={False})
         pad_samples = self.pad_blinks_samples
         if pad_samples == 0:
             return is_blink
-        # `binary_dilation` with a (2 * pad + 1)-wide structure pads symmetrically; the previous
-        # loop used an exclusive slice end, so it added `pad_samples` before but only
-        # `pad_samples - 1` after each blink sample.
         return binary_dilation(is_blink, structure=np.ones(2 * pad_samples + 1, dtype=bool))
 
-    def _reshape_vectors(self, t: np.ndarray, x: np.ndarray, y: np.ndarray) -> (np.ndarray, np.ndarray, np.ndarray):
+    def _reshape_vectors(
+            self, t: np.ndarray, x: np.ndarray, y: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        t = np.asarray(t, dtype=float)
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
         if not is_one_dimensional(t):
             raise ValueError("`t` must be one-dimensional")
         if not is_one_dimensional(x):
@@ -414,8 +411,10 @@ class IVVTDetector(IVTDetector):
             smooth_pursuit_velocity_threshold: float = _DEFAULT_SMOOTH_PURSUIT_VELOCITY_THRESHOLD,
     ):
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name, saccade_velocity_threshold)
-        if smooth_pursuit_velocity_threshold <= 0:
-            raise ValueError("Smooth pursuit velocity threshold must be positive")
+        if not np.isfinite(smooth_pursuit_velocity_threshold) or smooth_pursuit_velocity_threshold <= 0:
+            raise ValueError("Smooth pursuit velocity threshold must be a positive finite number")
+        if smooth_pursuit_velocity_threshold >= saccade_velocity_threshold:
+            raise ValueError("Smooth pursuit velocity threshold must be strictly below saccade velocity threshold")
         self._smooth_pursuit_velocity_threshold = smooth_pursuit_velocity_threshold
 
     @classmethod
@@ -496,13 +495,13 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             window_duration: Optional[float] = None,
     ):
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name)
-        if dispersion_threshold <= 0:
-            raise ValueError("Dispersion threshold must be positive")
+        if not np.isfinite(dispersion_threshold) or dispersion_threshold <= 0:
+            raise ValueError("Dispersion threshold must be a positive finite number")
         self._dispersion_threshold = dispersion_threshold
-        # D-13: resolved here (not bound as a default value) so set_event_configurations reaches it - a class
-        # attribute default is evaluated once at class-definition time (same fix as C-26 in Event.py).
         if window_duration is None:
             window_duration = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.MIN_DURATION_STR]
+        if not np.isfinite(window_duration) or window_duration <= 0:
+            raise ValueError("Window duration must be a positive finite number")
         self._window_duration = window_duration
 
     @classmethod
@@ -522,40 +521,42 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             pixel_size_cm: float,
     ) -> np.ndarray:
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
-        # D-30: line_dispersion ignores NaN, so windows grow across blinks and the writes below would relabel blink
-        # samples; they are restored after the loop (which never reads `labels`)
         is_blink = labels == EventLabelEnum.BLINK
+        is_valid_xy = np.isfinite(x) & np.isfinite(y)
         ws = self._calculate_window_size_samples(t)
-        px_threshold = self._get_global_threshold(self.dispersion_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
+        min_gap = self.min_event_samples
+        px_threshold = self._get_global_threshold(
+            self.dispersion_threshold_deg, "px", viewer_distance_cm, pixel_size_cm
+        )
         start_idx, end_idx = 0, ws
         is_fixation = False
+        prev_fix_start: Optional[int] = None
+        prev_fix_end: Optional[int] = None
         while end_idx <= len(t):
-            dispersion = line_dispersion(x[start_idx:end_idx], y[start_idx:end_idx])
-            if dispersion < px_threshold:
-                # label all samples in the window as fixation and expand window to the right
+            finite_count = int(np.sum(is_valid_xy[start_idx:end_idx]))
+            dispersion = line_dispersion(x[start_idx:end_idx], y[start_idx:end_idx]) if finite_count >= ws else np.inf
+            can_open_fixation = dispersion < px_threshold
+            if can_open_fixation and not is_fixation and prev_fix_start is not None:
+                if (start_idx - prev_fix_end) < min_gap:
+                    if line_dispersion(x[prev_fix_start:end_idx], y[prev_fix_start:end_idx]) >= px_threshold:
+                        can_open_fixation = False
+            if can_open_fixation:
                 is_fixation = True
-                labels[start_idx: end_idx] = EventLabelEnum.FIXATION
+                labels[start_idx:end_idx] = EventLabelEnum.FIXATION
                 end_idx += 1
             elif is_fixation:
-                # start new window in the end of the old one
+                prev_fix_start = start_idx
+                prev_fix_end = end_idx - 1
                 start_idx = end_idx - 1
                 end_idx = start_idx + ws
                 is_fixation = False
             else:
-                # label current sample as saccade and start new window in the next sample
-                labels[start_idx] = EventLabelEnum.SACCADE
+                labels[start_idx] = EventLabelEnum.SACCADE if is_valid_xy[start_idx] else EventLabelEnum.UNDEFINED
                 start_idx += 1
-                end_idx += 1
-        if start_idx < len(t):
-            # the loop condition never evaluates a window ending exactly at len(t), so the trailing
-            # start_idx:len(t) samples would otherwise be left unlabeled - evaluate and label them the
-            # same way the loop body does instead of dropping them by omission.
-            dispersion = line_dispersion(x[start_idx:len(t)], y[start_idx:len(t)])
-            if dispersion < px_threshold:
-                labels[start_idx:len(t)] = EventLabelEnum.FIXATION
-            else:
-                labels[start_idx:len(t)] = EventLabelEnum.SACCADE
+                end_idx = start_idx + ws
+        if not is_fixation and start_idx < len(t):
+            tail_valid = is_valid_xy[start_idx:len(t)]
+            labels[start_idx:len(t)] = np.where(tail_valid, EventLabelEnum.SACCADE, EventLabelEnum.UNDEFINED)
         labels[is_blink] = EventLabelEnum.BLINK
         self._metadata.update({
             f"{self.__DISPERSION_THRESHOLD_STR}_deg": self.dispersion_threshold_deg,
@@ -580,8 +581,11 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
                 f"a {ws}-sample window, but at least 2 samples are needed. Use data sampled at or above "
                 f"{min_rate:g} Hz or increase window_duration_ms."
             )
-        if ws >= len(t):
-            raise ValueError(f"window_duration={ws}ms is too long for the given input data")
+        if ws > len(t):
+            raise UnsupportedSamplingRateError(
+                f"{type(self).__name__} cannot run on {len(t)} samples at {self.sr} Hz: "
+                f"window_duration_ms={self.window_duration_ms} requires at least {ws} samples."
+            )
         return ws
 
 
@@ -847,7 +851,9 @@ class EngbertDetector(BaseDetector):
         return float(np.nanmax([sd, 1e-10]))  # avoid division by zero in case of no variance
 
     @override
-    def _reshape_vectors(self, t: np.ndarray, x: np.ndarray, y: np.ndarray) -> (np.ndarray, np.ndarray, np.ndarray):
+    def _reshape_vectors(
+            self, t: np.ndarray, x: np.ndarray, y: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         t, x, y = super()._reshape_vectors(t, x, y)
         if len(x) < 2 * self.deriv_window_size:
             raise ValueError(f"Derivation window ({self.deriv_window_size} samples) is too long for the given data")

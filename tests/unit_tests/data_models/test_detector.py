@@ -182,6 +182,23 @@ class TestBaseDetectorPipeline(unittest.TestCase):
             if label != EventLabelEnum.UNDEFINED:
                 self.assertGreaterEqual(count, min_samples, f"{label} run of {count} samples is shorter than the {min_samples}-sample minimum")
 
+    def test_short_finite_missing_dropout_and_exact_min_duration_preserved_and_series_inputs(self):
+        import pandas as pd
+        t, x, y = _make_trial(fixation_samples=40, saccade_amplitude_deg=0.0, num_saccades=0)
+        x_int = x.astype(int)
+        x_int[20] = -1  # 1-sample dropout (< min_event_samples), must be masked to NaN rather than treated as pixel -1
+        det = IVTDetector(missing_value=-1, min_event_duration=6, pad_blinks_ms=0)
+        labels, _ = det.detect(pd.Series(t), list(x_int), pd.Series(y))
+        self.assertNotIn(EventLabelEnum.SACCADE, labels)
+
+        # Event of exact length min_event_samples flanked by UNDEFINED must survive postprocessing (DET-8)
+        t_s, x_s, y_s = _make_trial(fixation_samples=30, saccade_amplitude_deg=10.0, num_saccades=1, saccade_samples=3)
+        x_s[:29] = np.nan
+        x_s[34:] = np.nan
+        det_exact = IVTDetector(missing_value=np.nan, min_event_duration=6, pad_blinks_ms=0)
+        labels_exact, _ = det_exact.detect(t_s, x_s, y_s, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(3, sum(1 for l in labels_exact if l == EventLabelEnum.SACCADE))
+
 
 class TestIVTDetector(unittest.TestCase):
 
@@ -257,6 +274,13 @@ class TestIVVTDetector(unittest.TestCase):
         t, x, y = _make_trial(fixation_samples=50, saccade_amplitude_deg=10.0, num_saccades=1)
         labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertIn(EventLabelEnum.SACCADE, labels[50:56])
+
+    def test_rejects_smooth_pursuit_threshold_at_or_above_saccade_threshold(self):
+        with self.assertRaises(ValueError):
+            IVVTDetector(
+                missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+                saccade_velocity_threshold=30, smooth_pursuit_velocity_threshold=30,
+            )
 
 
 class TestIDTDetector(unittest.TestCase):
@@ -337,6 +361,22 @@ class TestIDTDetector(unittest.TestCase):
         out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertTrue(all(out[:10] == EventLabelEnum.FIXATION))
         self.assertTrue(all(out[10:] == EventLabelEnum.SACCADE))
+
+    def test_distinct_fixations_do_not_coalesce_and_short_tail_or_nan_window_rejected(self):
+        det = IDTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+            dispersion_threshold=2.7, window_duration=55.0,
+        )
+        # 3.5 deg saccade over 12 samples at 500 Hz previously coalesced both fixations into one 3.5 deg fixation
+        t, x, y = _make_trial(fixation_samples=80, saccade_amplitude_deg=3.5, num_saccades=1, saccade_samples=12)
+        labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        fix_runs = [cnt for lbl, cnt in _label_runs(labels) if lbl == EventLabelEnum.FIXATION]
+        self.assertEqual(2, len(fix_runs))
+        self.assertIn(EventLabelEnum.SACCADE, labels)
+        with self.assertRaises(ValueError):
+            IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=-10.0)
+        with self.assertRaises(UnsupportedSamplingRateError):
+            det.detect(t[:10], x[:10], y[:10], _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
 
 
 class TestIDVTDetector(unittest.TestCase):
@@ -1062,10 +1102,10 @@ class TestFrozenDefaultsFollowLiveConfig(unittest.TestCase):
 
     def test_idt_window_duration_follows_the_setter(self):
         import peyes
-        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=12345)
+        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=1234)
         det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
-        self.assertEqual(12345, det._window_duration)
-        self.assertEqual(12345, IDTDetector.get_default_params()["window_duration"])
+        self.assertEqual(1234, det._window_duration)
+        self.assertEqual(1234, IDTDetector.get_default_params()["window_duration"])
 
     def test_nh_duration_defaults_follow_the_setters(self):
         import peyes
@@ -1108,7 +1148,7 @@ class TestFrozenDefaultsFollowLiveConfig(unittest.TestCase):
     def test_explicit_argument_still_overrides_the_live_default(self):
         """ The None-sentinel resolution must not swallow an explicitly-passed value. """
         import peyes
-        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=12345)
+        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=1234)
         det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=99)
         self.assertEqual(99, det._window_duration)
 
