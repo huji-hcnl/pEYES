@@ -30,7 +30,16 @@ git worktree list --porcelain   # map where main and dev (if any) are checked ou
 ```
 
 - Branch **not checked out anywhere**: update via `git branch -f <branch> <target>` or temporary checkout.
-- Branch **checked out in `<path>`**: update via `git -C <path> ...` (git refuses ref updates on checked-out branches, and bare merges in the wrong directory move the wrong branch).
+- Branch **checked out in `<path>`**: verify `git -C <path> status --porcelain` is clean first, then update via `git -C <path> ...` (git refuses ref updates on checked-out branches, and bare merges in the wrong directory move the wrong branch).
+
+## Pre-promotion checklist (before opening a release PR to `main`)
+
+Verify all of the following on the candidate commit before merging into `main`:
+1. `pyproject.toml` `version` and `peyes/__init__.py` `__version__` match and do **not** end in `.dev*` (when cutting a release).
+2. `CHANGELOG.md` has the release date (`YYYY-MM-DD`) in place of `not yet released`.
+3. `python -m unittest discover -s tests` and `ruff check peyes tests "docs/User Guide"` pass cleanly.
+4. `python -m build` and `twine check --strict dist/*` succeed when packaging tools are available.
+5. Target worktrees (`dev` and `main`, if checked out) have clean `git -C <path> status --porcelain`.
 
 ## Phase: Open
 
@@ -79,6 +88,6 @@ Find the fork parent via `gh repo view --json owner,name,parent` (do not assume 
 
 ## Guardrails
 
-- Never push directly to `origin/main`.
+- Never push directly to `origin/main`, **except** in Upstream step 3 (`git push origin FETCH_HEAD:main`) when fast-forwarding `origin/main` to `upstream/main`'s post-merge SHA immediately after merging an upstream release PR.
 - Never delete/recreate another worktree to work around a checked-out branch lock; report it to the user.
 - Never assume a PR merged or a ref fast-forwarded without checking; stop and report any failed precondition.
