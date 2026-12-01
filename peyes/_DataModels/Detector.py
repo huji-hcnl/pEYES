@@ -877,13 +877,18 @@ class NHDetector(BaseDetector):
         3. Saccade Detection:
             3a. Detect velocity peaks
             3b. Detect saccade onset and offset surrounding each peak
-            3c. Ignore saccades that are too short
+            3c. Use `min_saccade_duration` to size the Savitzky-Golay filter window and trim fixation edges during
+                adaptive threshold estimation (post-detection minimum event duration is enforced by `BaseDetector`)
         4. PSO (Glissade) Detection:
             4a. Detect samples with velocity exceeding the PSO threshold, that shortly follow a saccade offset
             4b. Find PSO offset
         5. Fixation Detection:
             5a. Detect samples that are not part of a saccade, PSO or noise
-            5b. Ignore fixations that are too short
+            5b. Ignore fixations shorter than `min_fixation_duration`
+
+    Note: Saccade and PSO boundary searches look for strict local velocity minima (`v[i] < v[i - 1]` and
+    `v[i] < v[i + 1]`), assuming continuous noisy eye-tracking recordings rather than noiseless zero-variance
+    synthetic plateaus.
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
@@ -990,15 +995,15 @@ class NHDetector(BaseDetector):
         self._saccade_max_acceleration = saccade_max_acceleration
         if self._saccade_max_acceleration <= 0:
             raise ValueError("Saccade max acceleration must be positive")
-        self._min_saccade_duration = max(min_saccade_duration, self._min_event_duration)
-        if self._min_saccade_duration < 0:
+        if not np.isfinite(min_saccade_duration) or min_saccade_duration < 0:
             raise ValueError("Minimum saccade duration must be non-negative")
-        self._min_fixation_duration = max(min_fixation_duration, self._min_event_duration)
-        if self._min_fixation_duration < 0:
+        self._min_saccade_duration = max(min_saccade_duration, self._min_event_duration)
+        if not np.isfinite(min_fixation_duration) or min_fixation_duration < 0:
             raise ValueError("Minimum fixation duration must be non-negative")
-        self._max_pso_duration = max(max_pso_duration, self._min_event_duration)
-        if self._max_pso_duration < 0:
+        self._min_fixation_duration = max(min_fixation_duration, self._min_event_duration)
+        if not np.isfinite(max_pso_duration) or max_pso_duration < 0:
             raise ValueError("Maximum PSO duration must be non-negative")
+        self._max_pso_duration = max(max_pso_duration, self._min_event_duration)
         self._alpha_param = alpha_param
         if not 0 <= self._alpha_param <= 1:
             raise ValueError("Alpha parameter must be between 0 and 1")
@@ -1053,6 +1058,10 @@ class NHDetector(BaseDetector):
         labels = self._classify_samples(
             labels, is_noise, saccades_info, psos_info, self._allow_high_psos, is_nan_velocity=np.isnan(v)
         )
+        min_fix_samples = self.min_fixation_samples
+        for chunk in get_chunk_indices(labels):
+            if labels[chunk[0]] == EventLabelEnum.FIXATION and len(chunk) < min_fix_samples:
+                labels[chunk] = EventLabelEnum.UNDEFINED
         self._metadata.update({
             f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_deg": peak_threshold,
             f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_px": IGlobalThresholdDetector._velocity_threshold_to_px(
@@ -1319,59 +1328,54 @@ class NHDetector(BaseDetector):
         saccade_peak_idxs = np.array([info[1][1] for info in saccade_info_list])
         saccade_offset_idxs = np.array([info[1][2] for info in saccade_info_list])
 
-        # find PSO start & end idxs after each saccade
+        # find PSO start & end idxs after each saccade (end-exclusive [start_idx, end_idx), matching saccade_info)
         sac_id = 0
         while sac_id < len(saccade_info):
             sac_onset_idx, sac_peak_idx, sac_offset_idx, sac_offset_threshold = saccade_info[sac_id]
-            # if a window succeeding a saccade has samples above AND below the offset threshold, there is a PSO
-            # a blink bounds the window like the data end does (an offset at a blink start leaves it empty)
             _, window_bound_idx = self._blink_bounds(is_blink, sac_offset_idx, len(v))
-            start_idx = 1 + sac_offset_idx
-            end_idx = min([1 + sac_offset_idx + self.min_fixation_samples, window_bound_idx])
-            window = v[start_idx: end_idx]
+            start_idx = sac_offset_idx
+            window_end_idx = min(sac_offset_idx + self.min_fixation_samples, window_bound_idx)
+            window = v[start_idx:window_end_idx]
             is_above, is_below = window > sac_offset_threshold, window < sac_offset_threshold
             if not (any(is_above) and any(is_below)):
-                # no PSO for this saccade
                 sac_id += 1
                 continue
 
-            # if the window contains samples with velocity above saccades' peak threshold, but below the preceding
-            # saccade's max velocity, it is considered "high" PSO and contains saccade peaks
-            end_idx = start_idx + np.where(is_above)[0][-1]
+            last_above_idx = int(start_idx + np.where(is_above)[0][-1])
+            search_from_idx = last_above_idx
             is_high_pso = False
-            is_peak_in_window = [start_idx <= p_idx < end_idx for p_idx in saccade_peak_idxs]
+            is_peak_in_window = [start_idx <= p_idx <= last_above_idx for p_idx in saccade_peak_idxs]
             if any(is_peak_in_window):
-                last_peak = np.where(is_peak_in_window)[0][-1]
-                last_offset_idx = saccade_offset_idxs[last_peak]
-                # v is the denoised array, so noise-masked (NaN) samples can fall inside either window; an
-                # all-NaN window means "not high" rather than a guess
-                left_window = v[start_idx: last_offset_idx]
-                right_window = v[sac_onset_idx: sac_offset_idx]
+                last_peak = int(np.where(is_peak_in_window)[0][-1])
+                last_offset_idx = int(saccade_offset_idxs[last_peak])
+                left_window = v[start_idx:last_offset_idx]
+                right_window = v[sac_onset_idx:sac_offset_idx]
                 if np.any(~np.isnan(left_window)) and np.any(~np.isnan(right_window)):
                     if np.nanmax(left_window) < np.nanmax(right_window):
-                        # only allow high PSO if its max velocity is below the previous saccade's max velocity
                         is_high_pso = True
-                        end_idx = max([end_idx, last_offset_idx])
+                        search_from_idx = max(last_above_idx, last_offset_idx - 1)
 
-            # move forward from the last sample above the threshold to find the first local minimum
-            _, end_bound_idx = self._blink_bounds(is_blink, end_idx, len(v))
-            min_idx = self._find_local_minimum_index(v[:end_bound_idx], end_idx, sac_offset_threshold, move_back=False)
+            _, end_bound_idx = self._blink_bounds(is_blink, search_from_idx, len(v))
+            min_idx = self._find_local_minimum_index(
+                v[:end_bound_idx], search_from_idx, sac_offset_threshold, move_back=False
+            )
             if min_idx is not None:
                 end_idx = min_idx
             elif end_bound_idx < len(v):
-                end_idx = end_bound_idx     # stopped by a blink; with the data end instead, the end stays as is
+                end_idx = end_bound_idx
+            else:
+                end_idx = min(len(v), search_from_idx + 1)
             if end_idx - start_idx > max_pso_samples:
-                # PSO is too long, ignore it
                 sac_id += 1
                 continue
 
-            # save PSO info
             pso_info[sac_id] = (start_idx, end_idx, is_high_pso)
 
-            # move to the next saccade
-            next_sac_idx = np.where(saccade_onset_idxs > end_idx)[0]
+            next_sac_idx = np.where(
+                (np.arange(len(saccade_onset_idxs)) > sac_id) & (saccade_onset_idxs >= end_idx)
+            )[0]
             if len(next_sac_idx):
-                sac_id = next_sac_idx[0]
+                sac_id = int(next_sac_idx[0])
             else:
                 break
         return pso_info
@@ -1483,7 +1487,7 @@ class REMoDNaVDetector(BaseDetector):
     :param savgol_filter_duration_ms: the duration of the Savitzky-Golay filter (ms), default is 19 ms; remodnav needs
         an odd sample count above the polyorder, so an even count is rounded up to odd (at least 3 at polyorder 2)
     :param max_velocity: the maximum velocity of the gaze data (deg/s), default is 1500
-    :param min_saccade_duration: the minimum duration of a saccade (ms), default is 6 ms
+    :param min_saccade_duration: the minimum duration of a saccade (ms), default is 10 ms
     :param saccade_initial_velocity_threshold: the initial velocity threshold for saccade detection (deg/s), default is 300
     :param saccade_context_window_duration: the duration of the context window for saccade detection (ms), default is 1000
     :param saccade_initial_max_freq: the initial maximum frequency for saccade detection (Hz), default is 2.0
@@ -1494,8 +1498,7 @@ class REMoDNaVDetector(BaseDetector):
     :param min_fixation_duration: the minimum duration of a fixation (ms), default is 55 ms, used in the article by
         Andersson et al. (2017). The original REMoDNaV article (Dar et al. 2021) uses 50ms threshold.
     :param min_blink_duration: the minimum duration of a blink (ms), default is 20 ms
-    :param max_pso_duration: the maximum duration of a PSO (ms), default is 80 ms. Original REMoDNaV article (Dar et al.
-        2021) uses 40ms threshold.
+    :param max_pso_duration: the maximum duration of a PSO (ms), default is 40 ms (matching Dar et al., 2021).
     """
 
     _ARTICLES = [
@@ -1588,6 +1591,15 @@ class REMoDNaVDetector(BaseDetector):
             min_blink_duration = cnfg.EVENT_MAPPING[EventLabelEnum.BLINK][cnst.MIN_DURATION_STR]
         if max_pso_duration is None:
             max_pso_duration = cnfg.EVENT_MAPPING[EventLabelEnum.PSO][cnst.MAX_DURATION_STR]
+        for dur_name, dur_val in [
+            ("min_saccade_duration", min_saccade_duration),
+            ("min_smooth_pursuit_duration", min_smooth_pursuit_duration),
+            ("min_fixation_duration", min_fixation_duration),
+            ("min_blink_duration", min_blink_duration),
+            ("max_pso_duration", max_pso_duration),
+        ]:
+            if not np.isfinite(dur_val) or dur_val < 0:
+                raise ValueError(f"{dur_name} must be non-negative")
         self._median_filter_length = median_filter_duration_ms
         self._min_saccade_duration_ms = max(min_saccade_duration, self._min_event_duration)
         self._saccade_initial_velocity_threshold = saccade_initial_velocity_threshold
