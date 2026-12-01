@@ -8,25 +8,31 @@ pEYES (`peyes` on PyPI) quantitatively compares eye-tracking event-detection alg
 truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
 
 - **Versioning vs. the article:** `v0.1.0` and `v0.2.0`-`v0.2.2` reproduce the article's committed notebook pipeline
-  (`v0.2.2` predates `D-10`). **v1.0 deliberately changes article-facing values** (`C-1`, `D-29`, `D-11`, `D-16`, `NH`,
-  `REMoDNaV`, and `I-DT` blinks `D-30`; see [CHANGELOG.md](CHANGELOG.md)) without changing any significance verdict or
-  conclusion. Independent discrepancies in the printed paper (Fig. 6, Table 4, Table 2 `All/MN`, and the Friedman
-  post-hoc call `A-17`) are documented in `CHANGELOG.md` and `docs/CODE_REVIEW.md` (`A-17`-`A-20`).
-- **Local audit artifacts (main checkout only, git-ignored):** `docs/CODE_REVIEW.md` and `docs/v1_audit/`, which holds
+  (`v0.2.2` predates `D-10`). **v1.0 deliberately departs from the article's values** (`C-1`, `D-29`, `D-11`, `D-16`,
+  `NH`, `REMoDNaV`, `I-DT`/`I-DVT` blinks and coalescence `D-30`/`DET-2`, `BaseDetector` chunk order `DET-8`, matching
+  `MAT-1`, and boundary/match metrics `MET-1`..`MET-4`; see [CHANGELOG.md](CHANGELOG.md)), without altering any omnibus
+  significance verdict or headline conclusion: `52` of `54` omnibus tests keep their effect-size band, the `11` of `36`
+  Friedman rank-1 shifts (including `NH` ahead of `Engbert` in `10` of `14` on HFC) are non-significant in both
+  7-detector Nemenyi post-hoc tests (`p >= 0.982`), and `110` of `1,008` pairwise post-hoc cells change significance.
+  `analysis/statistics/_helpers.py::friedman_nemenyi` now calls block-aware `posthoc_nemenyi_friedman` (`A-17` fixed);
+  independent discrepancies in the printed paper (Fig. 6, Table 4, Table 2 `All/MN`, Appendix D2 Table 5, and the printed
+  Friedman post-hoc tables) are documented in `CHANGELOG.md` and `docs/CODE_REVIEW.md` (`A-17`-`A-20`).
+- **Local audit artifacts (main checkout only, git-ignored):** `docs/CODE_REVIEW.md` and `docs/v1_audit/`, containing
   `article.pdf`, `supplementary.docx`, `main_text_diff.html`, `full_statistical_audit.html`, `builders/`
   (`build_main_text_diff.py`, `build_full_statistical_audit.py`), `published_crops/`, `v1_figures/`, and `data/`
-  (`v1_release/{lund2013,hfc}/report_bundle.pkl`, `frozen_p0/` for the `5905a8c` published arm, and `parity/S7_*.pkl` +
-  `gate_S7_*.json`).
+  (`v1_release/{lund2013,hfc}/report_bundle.pkl`, `frozen_p0/` for the `5905a8c` published arm, and
+  `parity/v1_0_baseline_{lund2013,hfc}.pkl` plus `parity_v1_0_vs_v0_1_{lund2013,hfc}.json`).
 - **Value-change guard:** Any change to `peyes/` or `analysis/` that could affect computed values must be verified
-  against `docs/v1_audit/data/` (`v1_release` bundles and `S7` parity dumps), not just the unit test suite (`tests/regression_tests/`
-  covers only a 3-trial dependency-drift slice). Unmigrated Phase E parity scripts (`port_parity/{dump,compare,compare_cache}.py`)
-  are preserved in git history at `d18c2ae:analysis/_phase_e/`.
+  against `docs/v1_audit/data/` (`v1_release` bundles and `v1_0_baseline_{lund2013,hfc}.pkl` parity baselines), not just
+  the `398`-test suite (`390` synthetic unit tests in `tests/unit_tests/` plus `8` in `tests/regression_tests/`, whose
+  `synthetic_slice.pkl` covers only a 3-trial synthetic dependency-drift slice). Unmigrated Phase E parity scripts
+  (`port_parity/{dump,compare,compare_cache}.py`) remain in git history at `d18c2ae:analysis/_phase_e/`.
 
 ## Environment & commands
 
-- Python 3.12 and 3.14 (per README); dependency ranges (floor and major-version cap) are declared in [pyproject.toml](pyproject.toml); the exact floor
+- Python 3.12 and 3.14 (per README); dependency ranges (floor and major-version cap) are declared in [pyproject.toml](pyproject.toml), and exact floor
   pins are in `ci.yml`.
-  `requires-python` itself has no upper bound - only the floor (3.12) is enforced.
+  `requires-python` itself has no upper bound: only the floor (3.12) is enforced.
 - Use the project's local venv at `<main-checkout-root>/.venv` for all Python commands in this repo (including from
   worktrees): do not create a new venv or use a global/system Python.
 - Install (editable, dev): `pip install -e ".[dev]"` (add `analysis` to the extras for `analysis/`)
@@ -35,16 +41,20 @@ truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.
 - Run a single test case/method: append `.ClassName` or `.ClassName.test_method` to the dotted path above, e.g.
   `python -m unittest tests.unit_tests.utils.test_vector_utils.TestVectorUtils.test_merge_chunks`
 - Tests use the stdlib `unittest` framework (`unittest.TestCase`), not pytest.
-- Lint with `ruff check peyes tests` (configured in [pyproject.toml](pyproject.toml)); CI in
-  [.github/workflows/ci.yml](.github/workflows/ci.yml) runs a ruff lint job (Python 3.12) and the test suite on Python 3.12
-  (floor-pinned dependencies) and Python 3.14 (latest dependencies), on pushes to `main`/`dev`, pull requests, nightly
-  and on manual dispatch; each test cell also writes a report-only coverage summary (no threshold) and uploads
-  `coverage.xml`.
-- `tests/regression_tests/` guards against dependency-version drift: it runs the real detect → match → metrics
-  pipeline (several detector algorithms) on a small, real, checked-in Lund2013 slice and compares the result
-  against a golden reference generated under floor-pinned dependencies. See its module docstrings
-  (`_harness.py`, `fixtures/build_fixture.py`, `fixtures/generate_golden.py`) for how/when to regenerate the
-  fixtures.
+- Lint with `ruff check peyes tests "docs/User Guide"` (`ruff==0.16.5`, configured in [pyproject.toml](pyproject.toml));
+  CI in [.github/workflows/ci.yml](.github/workflows/ci.yml) runs on pushes to `main`/`dev`, pull requests, nightly, and
+  `workflow_dispatch`:
+  1. `lint`: `ruff check peyes tests "docs/User Guide"` (Python 3.12).
+  2. `package`: `python -m build`, `twine check --strict`, pure-MIT `sdist` check (verifying `analysis/` and
+     `tests/regression_tests/` are excluded), and the `390` `tests/unit_tests/` against the built wheel.
+  3. `test`: full `398`-test suite + `pip check` + report-only coverage (`coverage.xml`, no threshold) + Kaleido smoke
+     test on `ubuntu-latest` Python 3.12 (floor-pinned deps), `ubuntu-latest` Python 3.14 (latest deps), and
+     `windows-latest` Python 3.12 (latest deps).
+- `tests/regression_tests/` guards against dependency-version drift (`8` tests across `test_dependency_drift.py` and
+  `test_analysis_statistics.py`): it runs the detect -> events -> match -> metrics pipeline (all 7 detectors, event
+  kinematics, matched features, and all 7 event-level SDT metrics) on a 100% synthetic 3-trial fixture
+  (`synthetic_slice.pkl`) and compares against `synthetic_slice_golden.pkl` generated under floor-pinned dependencies.
+  See `_harness.py`, `fixtures/build_fixture.py`, and `fixtures/generate_golden.py` for fixture regeneration.
 - NOTE: the shared venv's editable `peyes` install points at one specific checkout, so `import peyes` from a
   different worktree silently loads that checkout's code (and `python -m` / `python -c` put the current working
   directory at `sys.path[0]`). Run commands from the active worktree directory with `PYTHONPATH` pointing to it
@@ -63,14 +73,15 @@ FIXATION, SACCADE, PSO, SMOOTH_PURSUIT, BLINK) → **Event objects** (label + it
 between two label/event sequences (e.g. detector output vs. human rater) → **metrics** computed over labels, events,
 or matches.
 
-- `peyes/_DataModels/Detector.py`: `BaseDetector` (ABC) implements the shared `detect()` pipeline (blink detection
-  → NaN-out blink samples → algorithm-specific `_detect_impl` → merge/drop short chunks → parse labels). `detect()` also calls a
-  per-detector `_check_sampling_rate` hook right after estimating the rate; `NHDetector` and `REMoDNaVDetector` use it to raise
-  `peyes.UnsupportedSamplingRateError` (`peyes/_utils/errors.py`, with `TrialEdgeNaNError`; I-DT and I-DVT raise it from their
-  window-size check). Each
-  algorithm (IVT, IVVT, IDT, IDVT, Engbert, NH, REMoDNaV, …) is a subclass implementing `_detect_impl` and
-  `get_default_params`. `peyes/_base/create.py::create_detector` is a string-keyed factory over these subclasses:
-  add a new algorithm there too when adding a detector class.
+- `peyes/_DataModels/Detector.py`: `BaseDetector` (ABC) implements the shared `detect()` pipeline (mask all raw
+  `missing_value` samples to `NaN`, detect/pad `BLINK` runs, estimate and validate sampling rate via
+  `_check_sampling_rate`, run algorithm-specific `_detect_impl` on `NaN`-masked coordinates, reset chunks
+  `< min_event_samples` to `UNDEFINED` **before** merging same-label chunks separated by `< min_event_samples` without
+  merging `UNDEFINED`, and parse labels). `NHDetector` and `REMoDNaVDetector` use `_check_sampling_rate` to raise
+  `peyes.UnsupportedSamplingRateError` (`peyes/_utils/errors.py`, alongside `TrialEdgeNaNError`; `IDTDetector` and
+  `IDVTDetector` raise it from their window-size check). Each algorithm (`IVT`, `IVVT`, `IDT`, `IDVT`, `Engbert`, `NH`,
+  `REMoDNaV`) subclasses `BaseDetector` (`_detect_impl`, `get_default_params`); register any new detector in
+  `peyes/_base/create.py::create_detector` as well.
 - `peyes/_DataModels/Event.py`: `BaseEvent` (ABC) and its per-label subclasses (`FixationEvent`, `SaccadeEvent`,
   …), constructed via `BaseEvent.make`/`make_multiple` from a label + sample arrays.
 - `peyes/_DataModels/EventMatcher.py`: static matching strategies (first/last/max/longest overlap, IoU, onset/offset
@@ -89,10 +100,12 @@ or matches.
   directly and is exposed on `peyes` under both `peyes.channel_metrics` and `peyes.alignment_metrics`.)
 - `peyes/visualize/`: Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
   scarfplots, video export), exposed as both `peyes.visualize` and `peyes.visualization`.
-- `analysis/`, `docs/User Guide/`, and git-ignored `docs/v1_audit/` are not part of the installed wheel: `analysis/`
-  holds the scripts and notebooks behind the article (`_article_results`, by dataset/experiment), `docs/User Guide/`
-  holds end-user tutorial notebooks, and `docs/v1_audit/` (in the main checkout) holds the v1.0 vs. article HTML reports
-  and their builders/data.
+- `analysis/`, `tests/regression_tests/`, `docs/User Guide/`, and git-ignored `docs/v1_audit/` are excluded from both
+  the wheel and the pure-MIT `sdist` (which ships `peyes/` and the `390` unit tests in `tests/unit_tests/`): `analysis/`
+  holds the CC BY 4.0 scripts and notebooks behind the article (`_article_results`, by dataset/experiment),
+  `tests/regression_tests/` exercises `analysis.process` on `synthetic_slice.pkl`, `docs/User Guide/` holds end-user
+  tutorial notebooks, and `docs/v1_audit/` (in the main checkout) holds the v1.0 vs. article HTML reports and their
+  builders/data.
 
 ## Git workflow
 

@@ -5,26 +5,26 @@ while the major version is `0`, breaking changes bump the **minor** version.
 
 ## [1.0.0] - not yet released
 
-Applies the article-facing fixes deferred from `0.2.x` because correcting them changes values reported in
-[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5), together with pre-release correctness, matching,
-metric, visualization, and packaging fixes. **This is the first release whose outputs depart from the published
-article**, on purpose, without altering any omnibus significance verdict or headline conclusion (on HFC, `NHDetector`
-now ranks first ahead of Engbert's detector in 10 of 14 Friedman tests, never significantly in any seven-detector
-Nemenyi post-hoc test; see "Effect on the published results"). The article's committed notebook pipeline is reproduced
-by `0.1.0` and every `0.2.x` release, not by `1.0.0` (several printed numbers in the paper differ for separate reasons
-noted below). Many of these fixes change outputs silently rather than raising, so review the breaking changes before
-upgrading.
+This release applies the article-facing fixes deferred from `0.2.x` because correcting them alters values reported in
+[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5), together with pre-release detection, matching,
+metric, visualization, and packaging fixes. **It is the first release whose outputs deliberately depart from the
+published article**, while leaving every omnibus significance verdict and headline conclusion intact: the top-ranked
+detector shifts in 11 of 36 Friedman tests (including `NHDetector` ahead of Engbert's detector in 10 of 14 on HFC),
+never significantly in any seven-detector Nemenyi post-hoc test (see "Effect on the published results"). To reproduce
+the article's committed notebook pipeline, use `0.1.0` or any `0.2.x` release rather than `1.0.0` (a few printed values
+in the paper differ for separate reasons noted below). Because many fixes alter outputs silently rather than raising,
+review the breaking changes before upgrading.
 
 ### Breaking changes
 
 | What changed | Before | After |
 |---|---|---|
-| `velocities(unit="deg"/"rad")` and `accelerations(unit="deg"/"rad")` on any event, plus derived features (`peak_velocity`, `median_velocity`, `min_velocity`, `peak_acceleration`, `summary()`, `event_summary`, `main_sequence`) | `px/s` rates passed through a spatial-extent transform that saturates at 180 deg/s (a true 500 deg/s saccade read ~154 deg/s at Lund2013 geometry) | `px/s` rates scale by the linear per-pixel angle, giving true angular velocities and accelerations |
+| `velocities(unit="deg"/"rad")` and `accelerations(unit="deg"/"rad")` on any event, plus derived features (`peak_velocity`, `median_velocity`, `min_velocity`, `peak_acceleration`, `summary()`, `event_summary`, `main_sequence`) | `px/s` rates passed through a spatial-extent transform that saturates at 180 deg/s (a true 500 deg/s saccade read ~154 deg/s) | `px/s` rates scale by the linear per-pixel angle, giving true angular velocities and accelerations |
 | `IVTDetector`, `IVVTDetector`, `IDVTDetector`: saccade and smooth-pursuit velocity thresholds | converted from deg/s to px/s with the same saturating transform, inflating the default 45 deg/s saccade threshold by 5.5% at Lund2013 geometry (1.8% at 26 deg/s) | converted with the linear per-pixel constant, matching `NHDetector` |
 | `IDVTDetector`: smooth pursuit | "neither fixation nor saccade", which also captured NaN-velocity samples (first sample of a trial or blink-adjacent samples) | outside an I-DT fixation and at or below the saccade velocity threshold, with a finite velocity |
 | `EngbertDetector`: axial velocity and `deriv_window_size` | summed three samples per side and divided by 5, and accepted even window sizes | uses the Engbert & Kliegl (2003) estimator (`(x[n+2] + x[n+1] - x[n-1] - x[n-2]) / (6 dt)` at default window 5); non-`int` (including floats such as `5.0`), even, or `< 3` `deriv_window_size` raises `ValueError` in `__init__` |
 | `NHDetector`: thresholds, filter window, and trial-edge saccades | peak-threshold search always started at 300 deg/s; saccade/PSO spans overwrote blinks; even Savitzky-Golay windows were used unchanged; PSO windows propagated `NaN`; saccades reaching a trial edge without a local minimum got an unverified boundary or dropped the final sample | search starts at the highest velocity supported by the data; blink labels are preserved; even filter windows round up to odd; PSO windows ignore `NaN`; saccades whose onset/offset search hits the trial start or end extend to that boundary (sample `0` or `len - 1`) |
-| `NHDetector`: PSO spans, `min_fixation_duration`, blink boundaries, and missing velocities | PSO search started at `sac_offset_idx + 1` (leaving a 1-sample `UNDEFINED` gap before 69% of PSOs), PSO-end local-minimum search never ran, and trial-end PSOs dropped their final sample; `min_fixation_duration` was ignored during fixation labeling; searches crossed blinks; samples without computable velocity were labeled `FIXATION` | PSOs start at `sac_offset_idx` (end-exclusive `[start_idx, end_idx)`, matching all span detectors) and end at the first local minimum below the offset threshold after the last above-threshold sample (or include that sample if data end first); fixations shorter than `min_fixation_duration` stay `UNDEFINED`; blinks bound searches and PSO windows; uncomputable-velocity samples stay `UNDEFINED` unless spanned by a saccade or PSO |
+| `NHDetector`: PSO spans, `min_fixation_duration`, blink boundaries, and missing velocities | PSO search started at `sac_offset_idx + 1` (leaving a 1-sample `UNDEFINED` gap before 69% of PSOs), PSO-end local-minimum search never ran, and trial-end PSOs dropped their final sample; `min_fixation_duration` was ignored during fixation labeling; searches crossed blinks; uncomputable-velocity samples were labeled `FIXATION` | PSOs start at `sac_offset_idx` (end-exclusive `[start_idx, end_idx)`, matching all span detectors) and end at the first local minimum below the offset threshold after the last above-threshold sample (or include that sample at trial end); fixations shorter than `min_fixation_duration` stay `UNDEFINED`; blinks bound searches and PSO windows; uncomputable-velocity samples stay `UNDEFINED` unless spanned by a saccade or PSO |
 | `NHDetector`: low sampling rates | `RuntimeError` at `<= 125.0 Hz` (at defaults); at `125.1` to `166.6 Hz` zero edge samples were dropped from noise estimation, inflating thresholds | raises `UnsupportedSamplingRateError` (`ValueError` subclass) at `<= 125.0 Hz`; always drops at least one edge sample above `125.0 Hz` |
 | `REMoDNaVDetector`: blinks and span endpoints | saccade and PSO spans overwrote blink labels; inclusive end indices caused consecutive events to overlap by 1 sample | blink labels are preserved; spans are end-exclusive like `NHDetector` |
 | `IDTDetector` & `IDVTDetector`: blinks, finite windows, and consecutive-window coalescence | window loop overwrote blink samples, evaluated `< window_size` trailing or `NaN`-diluted windows (0 dispersion on 1 valid sample), and coalesced consecutive fixation windows directly across intervening saccades (`67%` of Lund2013 fixations exceeded `2.7` deg) | blink samples retain `BLINK`; candidate windows require at least `window_size` finite samples; consecutive fixation windows are not merged across transitions when their combined dispersion reaches `dispersion_threshold` |
@@ -55,12 +55,13 @@ outlier bounds added in `0.2.0` reachable.
 - `create_boolean_channel` gained optional `t_start` and `t_end` parameters (sharing one sample-grid helper with
   `events_to_labels`), and `peyes.visualize.make_empty_figure` and `peyes.datasets.load_dataset` are now exported on
   their public subpackages.
-- Nightly and manual (`workflow_dispatch`) triggers in `.github/workflows/ci.yml`, `permissions: contents: read`, a
-  Windows (`windows-latest`, Python `3.12`) matrix cell, a `package` job verifying `python -m build`, `twine check
-  --strict`, pure-MIT `sdist` contents, and unit tests against the built wheel, `pip check` on floor-pinned
-  dependencies, and report-only coverage summaries.
-- 186 new tests (212 to 398), plus a 100% synthetic 3-trial dependency-drift regression fixture covering all 7
-  detectors, event kinematics, matched features, and all 7 event-level SDT metrics.
+- Expanded `.github/workflows/ci.yml`: added nightly and manual (`workflow_dispatch`) triggers, `permissions:
+  contents: read`, `"docs/User Guide"` lint checks, a Windows (`windows-latest`, Python `3.12`) test cell, `pip check`
+  on floor-pinned and latest dependencies, report-only coverage summaries, and a `package` job running `python -m build`,
+  `twine check --strict`, pure-MIT `sdist` verification, and the `390` unit tests against the built wheel.
+- 186 new tests (212 to 398: `390` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
+  checked-in Lund2013 regression slice with a 100% synthetic 3-trial dependency-drift fixture (`synthetic_slice.pkl`)
+  covering all 7 detectors, event kinematics, matched features, and all 7 event-level SDT metrics.
 
 ### Fixed
 
@@ -83,11 +84,11 @@ outlier bounds added in `0.2.0` reachable.
   finite positive values and `min <= max` atomically, propagate live event colors to `visualize`, and serve as defaults
   when `viewer_distance` / `pixel_size` are omitted in `detect()` and `create_events()`.
 - `parse_data` now accepts integer/float `0`/`1` `status` columns and propagates pre-existing single-axis `NaN`s when
-  `missing_data_value` is finite; `BaseEvent` canonicalizes `-0.0` and `NaN` in `__eq__` / `__hash__`, defines
-  zero-duration overlap at identical timestamps, and silences all-`NaN` dispersion warnings on blinks; `create_events`
-  handles empty inputs; `calculate_accelerations` returns length-1 `[NaN]` on 1-sample inputs; `sample_metrics.calculate`
-  accepts documented `"d'"`, `transition_matrix(..., normalize_rows=True)` yields `NaN` on absent-label rows, and
-  `event_metrics` returns `dtype=object` arrays for `"outlier_reasons"`.
+  `missing_data_value` is finite; `create_events` handles empty inputs; `calculate_accelerations` returns length-1
+  `[NaN]` on 1-sample inputs; and `BaseEvent` canonicalizes `-0.0` and `NaN` in `__eq__` / `__hash__`, defines
+  zero-duration overlap at identical timestamps, and silences all-`NaN` dispersion warnings on blinks.
+- `sample_metrics.calculate` accepts documented `"d'"`, `transition_matrix(..., normalize_rows=True)` yields `NaN` on
+  absent-label rows, and `event_metrics` returns `dtype=object` arrays for `"outlier_reasons"`.
 - `GazeComDatasetLoader.load_zipfile` uses `os.path` on extracted local filesystem paths, and `BaseDatasetLoader`
   returns a defensive copy of `_ARTICLES`.
 - `NHDetector` metadata keys `saccade_peak_velocity_threshold_px` and `saccade_onset_velocity_threshold_px` now convert
@@ -106,7 +107,8 @@ outlier bounds added in `0.2.0` reachable.
   `NHDetector`, and `REMoDNaVDetector`.
 - Raised `scipy` floor to `>=1.12,<2` and `remodnav` floor to `>=1.1.2,<2`, pinned `ruff==0.16.5` in `dev` and CI, and
   restricted the `hatchling` `sdist` to pure-MIT package and unit-test sources (`peyes/`, `tests/unit_tests/`,
-  `LICENSE`, `README.md`, `CHANGELOG.md`, `pyproject.toml`).
+  `LICENSE`, `README.md`, `CHANGELOG.md`, `pyproject.toml`), excluding repository-only `analysis/` and
+  `tests/regression_tests/`.
 
 ### Effect on the published results
 
@@ -115,17 +117,15 @@ Re-running the article's analysis end to end on the 20 Lund2013 image recordings
 - **No omnibus test changes significance, and no headline conclusion changes.** All 54 omnibus tests (34 Lund2013, 20
   HFC) keep their significance (`p <= 3.6e-04`, largest `p = 3.56e-04`) and direction, and 52 of 54 keep their Cohen
   effect-size band (`52` large, `1` medium, `1` small; the two Lund2013 saccade-offset `d'` Friedman tests narrow by one
-  band as I-DT and I-DVT improve). Across all `1,008` pairwise post-hoc cells (`630` Lund2013, `378` HFC), `110` cells
-  change significance under the correct post-hoc tests (`60` lose, `50` gain, `0` reverse direction; `79` under the
-  article's Friedman post-hoc test). Under the block-aware Nemenyi post-hoc test, no detector significantly outperforms
-  Engbert on HFC (`14/14` Friedman tests) or on `20/22` Lund2013 Friedman tests (the `2` saccade-offset exceptions where
-  REMoDNaV leads match the article's own report). The top-ranked detector changes in `11` of `36` Friedman tests: `1` on
-  Lund2013 (I-VT to Engbert on Appendix E2 fixation `d'`, GT MN) and `10` on HFC (Engbert to NH in `7` reversals and `3`
-  broken ties). None is significant under the block-aware Nemenyi test (`p >= 0.982`) or the article's Nemenyi test
-  (`p >= 0.993`); in an isolated two-detector paired Wilcoxon test Holm-adjusted across the `11` pairs, `7` HFC
-  sample-level (`Appendix I2`) pairs reach borderline significance (`Holm p = 0.043` to `0.049`, `N = 10` recordings),
-  while all boundary-sensitivity (`Appendix K3`) and Lund2013 pairs remain non-significant (`Holm p >= 0.109`; `2` of
-  `11` pairs equivalent within `0.5 SD`).
+  band as I-DT and I-DVT improve). Across all `1,008` pairwise post-hoc cells (`630` Lund2013, `378` HFC), `110` change
+  significance under the correct post-hoc tests (`60` lose, `50` gain, `0` reverse direction; `79` under the article's
+  Friedman post-hoc test). Under the block-aware Nemenyi post-hoc test, no detector significantly outperforms Engbert on
+  HFC (`14/14` Friedman tests) or on `20/22` Lund2013 Friedman tests; the `2` saccade-offset exceptions where REMoDNaV
+  leads match the article's own report.
+- **Top-ranked detector shifts**: Rank-1 changes occur in `11` of `36` Friedman tests: `1` on Lund2013 (I-VT to Engbert
+  on Appendix E2 fixation `d'`, GT MN) and `10` on HFC (Engbert to NH in `7` reversals and `3` broken ties). None is
+  significant in either seven-detector Friedman Nemenyi post-hoc test (`p >= 0.982` under the block-aware test and
+  `p >= 0.993` under the article's Nemenyi test).
 - **Table 3 & Methods text**: Fixation peak-velocity coverage shifts `71.66%` -> `68.15%`, saccade peak-velocity
   `99.57%` -> `98.82%`, and saccade minimum-velocity `23.36%` -> `25.51%` (in the adjacent Methods text, `"over 75%"`
   becomes `74.5%` and `"28%"` becomes `31.9%`).

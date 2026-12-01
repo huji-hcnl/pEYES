@@ -88,6 +88,6 @@ Find the fork parent via `gh repo view --json owner,name,parent` (do not assume 
 
 ## Guardrails
 
-- Never push directly to `origin/main`, **except** in Upstream step 3 (`git push origin FETCH_HEAD:main`) when fast-forwarding `origin/main` to `upstream/main`'s post-merge SHA immediately after merging an upstream release PR.
+- Never push directly to `origin/main`, **except** in Upstream step 3 (`git push origin FETCH_HEAD:main`) when fast-forwarding `origin/main` to the fork parent's post-merge `main` SHA (`FETCH_HEAD`) immediately after merging an upstream release PR.
 - Never delete/recreate another worktree to work around a checked-out branch lock; report it to the user.
 - Never assume a PR merged or a ref fast-forwarded without checking; stop and report any failed precondition.
