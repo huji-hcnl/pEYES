@@ -41,12 +41,17 @@ def parse(
     for col in missing_columns:
         data.loc[:, col] = np.nan
 
-    # replace missing data with NaN
-    if np.isnan(missing_data_value):
-        nan_idxs = data[(data[cnst.X].isna()) | (data[cnst.Y].isna())].index
-    else:
-        nan_idxs = data[(data[cnst.X] == missing_data_value) | (data[cnst.Y] == missing_data_value)].index
-    no_status_idxs = data[~data[cnst.STATUS_STR]].index if cnst.STATUS_STR in data.columns else []
-    nan_idxs = np.union1d(nan_idxs, no_status_idxs)
-    data.loc[nan_idxs, [cnst.X, cnst.Y]] = np.nan
+    for col in (cnst.X, cnst.Y, cnst.PUPIL):
+        data[col] = data[col].astype(float)
+
+    is_missing = data[cnst.X].isna() | data[cnst.Y].isna()
+    if not np.isnan(missing_data_value):
+        is_missing = is_missing | (data[cnst.X] == missing_data_value) | (data[cnst.Y] == missing_data_value)
+        data.loc[data[cnst.PUPIL] == missing_data_value, cnst.PUPIL] = np.nan
+    if cnst.STATUS_STR in data.columns:
+        status_col = data[cnst.STATUS_STR]
+        if status_col.isna().any() or not status_col.isin([0, 1, True, False]).all():
+            raise ValueError("`status` column must contain only boolean or 0/1 values without NaN")
+        is_missing = is_missing | (~status_col.astype(bool))
+    data.loc[is_missing, [cnst.X, cnst.Y]] = np.nan
     return data
