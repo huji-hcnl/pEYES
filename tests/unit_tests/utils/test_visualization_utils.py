@@ -1,7 +1,10 @@
 import unittest
 
+import peyes
+import peyes._DataModels.config as cnfg
+import peyes._utils.constants as cnst
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
-from peyes._utils.visualization_utils import to_rgb, get_label_colormap
+from peyes._utils.visualization_utils import to_rgb, get_label_colormap, make_empty_figure
 
 
 class TestVisualizationUtils(unittest.TestCase):
@@ -32,3 +35,22 @@ class TestVisualizationUtils(unittest.TestCase):
         # untouched labels keep their default
         self.assertEqual(get_label_colormap(None)[EventLabelEnum.SACCADE],
                          colormap[EventLabelEnum.SACCADE])
+
+    def test_get_label_colormap_preserves_sequence_names_and_reads_live_config(self):
+        orig_color = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.COLOR_STR]
+        try:
+            peyes.set_event_configurations("fixation", hex_color="#123456")
+            self.assertEqual((18, 52, 86), get_label_colormap(None)[EventLabelEnum.FIXATION])
+            custom = get_label_colormap({"RA": "#112233", "A": "#445566", "saccade": "#778899"})
+            self.assertEqual((17, 34, 51), custom["RA"])
+            self.assertEqual((17, 34, 51), custom["ra"])
+            self.assertEqual((68, 85, 102), custom["A"])
+            self.assertEqual((119, 136, 153), custom[EventLabelEnum.SACCADE])
+            self.assertEqual(get_label_colormap(None)[EventLabelEnum.UNDEFINED], custom[EventLabelEnum.UNDEFINED])
+        finally:
+            cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.COLOR_STR] = orig_color
+
+    def test_make_empty_figure_grid_dimensions(self):
+        _, nrows, ncols = make_empty_figure([f"s{i}" for i in range(11)])
+        self.assertEqual((4, 3), (nrows, ncols))
+        self.assertRaises(ValueError, make_empty_figure, [])
