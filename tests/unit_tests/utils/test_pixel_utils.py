@@ -16,12 +16,11 @@ class TestPixelUtils(unittest.TestCase):
         self.assertTrue(
             np.allclose(np.vstack((xs, ys)).astype(int), np.vstack(cast_to_integers(xs, ys)))
         )
-        self.assertTrue(
-            np.allclose(np.vstack((xs, ys)).astype(int), np.vstack(cast_to_integers(xs, ys)))
-        )
         xs[2] = np.nan
+        ys[3] = np.nan
+        expected = np.array([[0., 1., np.nan, 3., 4.], [5., 4., 3., np.nan, 1.]])
         self.assertTrue(
-            np.allclose(np.vstack(cast_to_integers(xs, ys)), np.vstack(cast_to_integers(xs, ys)), equal_nan=True)
+            np.allclose(expected, np.vstack(cast_to_integers(xs, ys)), equal_nan=True)
         )
 
     def test_line_dispersion(self):
@@ -143,3 +142,14 @@ class TestCalculateAccelerations(unittest.TestCase):
         """ xs, ys and ts must be the same length. """
         with self.assertRaises(ValueError):
             calculate_accelerations(np.zeros(3), np.zeros(3), np.zeros(2))
+
+    def test_short_inputs_preserve_input_length(self):
+        """ Empty, 1-sample, and 2-sample inputs return all-NaN arrays matching len(ts). """
+        for n in (0, 1):
+            vel = calculate_velocities(np.zeros(n), np.zeros(n), np.arange(n, dtype=float))
+            self.assertEqual((n,), vel.shape)
+            self.assertTrue(np.all(np.isnan(vel)))
+        for n in (0, 1, 2):
+            acc = calculate_accelerations(np.zeros(n), np.zeros(n), np.arange(n, dtype=float))
+            self.assertEqual((n,), acc.shape)
+            self.assertTrue(np.all(np.isnan(acc)))
