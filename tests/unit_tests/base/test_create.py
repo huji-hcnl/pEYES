@@ -63,6 +63,18 @@ class TestBooleanChannel(unittest.TestCase):
     def test_invalid_channel_type(self):
         self.assertRaises(ValueError, peyes.create_boolean_channel, "sideways", self.LABELS)
 
+    def test_300hz_round_trip_and_shared_t_bounds_and_empty_create_events(self):
+        t_300 = np.arange(2) * (1000.0 / 300.0)
+        evs_300 = peyes.create_events([EventLabelEnum.FIXATION, EventLabelEnum.FIXATION], t=t_300)
+        ch_300 = peyes.create_boolean_channel("offset", evs_300, sampling_rate=300.0)
+        self.assertTrue(np.array_equal(ch_300, np.array([False, True])))
+        ch_padded = peyes.create_boolean_channel(
+            "onset", self._events(), sampling_rate=self.SR, t_start=-4.0, t_end=12.0
+        )
+        self.assertEqual(9, len(ch_padded))
+        self.assertTrue(ch_padded[2] and ch_padded[5])
+        self.assertEqual([], peyes.create_events([], t=np.array([])))
+
 
 class TestChannelSdtThreshold(unittest.TestCase):
 

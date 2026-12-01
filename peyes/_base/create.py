@@ -1,9 +1,9 @@
-from typing import Union
+from typing import Optional, Union
 
 import numpy as np
 
 import peyes._utils.constants as cnst
-from peyes._utils.event_utils import parse_label, calculate_num_samples
+from peyes._utils.event_utils import parse_label, events_to_sample_spans
 from peyes._DataModels.Event import BaseEvent, EventSequenceType
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType, UnparsedEventLabelSequenceType
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
@@ -74,6 +74,7 @@ def create_detector(
         :keyword savgol_filter_duration_ms: int; the duration of the Savitzky-Golay filter (ms), default: 19
         :keyword median_filter_duration_ms: int; the duration of the median filter (ms)
         :keyword max_velocity: float; the maximum velocity of the gaze data (deg/s), default: 1500
+        :keyword show_warnings: bool; whether to emit warnings during REMoDNaV detection, default: True
 
     :return: a detector object
     """
@@ -122,12 +123,12 @@ def _get_detector_class(algorithm: str) -> type:
 def create_events(
         labels: Union[UnparsedEventLabelType, UnparsedEventLabelSequenceType],
         t: np.ndarray,
-        x: np.ndarray,
-        y: np.ndarray,
-        pupil: np.ndarray,
-        viewer_distance: float,
-        pixel_size: float,
-) -> Union[BaseEvent, EventSequenceType]:
+        x: np.ndarray = None,
+        y: np.ndarray = None,
+        pupil: np.ndarray = None,
+        viewer_distance: Optional[float] = None,
+        pixel_size: Optional[float] = None,
+) -> Union[Optional[BaseEvent], EventSequenceType]:
     """
     Create gaze-events from the given data.
     If `labels` is a single label, creates a single event spanning the entire data.
@@ -139,8 +140,8 @@ def create_events(
     :param x: horizontal gaze position (pixels)
     :param y: vertical gaze position (pixels)
     :param pupil: pupil size (mm)
-    :param viewer_distance: distance from the viewer's eyes to the screen (cm)
-    :param pixel_size: size of a pixel on the screen (cm)
+    :param viewer_distance: distance from the viewer's eyes to the screen (cm); defaults to `set_viewer_distance`
+    :param pixel_size: size of a pixel on the screen (cm); defaults to `set_screen_monitor`
     :return: the generated event(s)
     """
     if isinstance(labels, UnparsedEventLabelType):
@@ -156,17 +157,19 @@ def create_boolean_channel(
         data: Union[UnparsedEventLabelSequenceType, EventSequenceType],
         sampling_rate: float = None,
         min_num_samples: int = None,
+        t_start: Optional[float] = None,
+        t_end: Optional[float] = None,
 ) -> np.ndarray:
     """
     Converts the given labels or events to a boolean array (MNE-style event channel), indicating either event onsets or
     offsets, depending on the specified channel type.
-    Raises a ValueError if neither `labels` and `events` are provided, or if both are provided.
 
     :param channel_type: either 'start'/'onset' or 'end'/'offset'
     :param data: array-like of event labels or Event objects
     :param sampling_rate: the sampling rate of the recorded data; required if `data` is a series of Event objects
-    :param min_num_samples: the number of samples in the output sequence; required if `data` is a series of Event
-        objects. If None, the number of samples is determined by the total duration of the provided events.
+    :param min_num_samples: minimal number of samples in the output sequence when `data` is a series of Event objects
+    :param t_start: optional recording start time (ms) anchoring sample 0 when `data` is an Event sequence
+    :param t_end: optional recording end time (ms) extending the output channel when `data` is an Event sequence
 
     :return: array of boolean values, where `True` indicates onsets or offsets
     """
@@ -174,13 +177,15 @@ def create_boolean_channel(
     if channel_type_lower not in {cnst.START_STR, cnst.ONSET_STR, cnst.END_STR, cnst.OFFSET_STR}:
         raise ValueError(f"Invalid channel type: {channel_type}")
     if len(data) == 0:
-        # no events or labels provided -> return an empty (or `min_num_samples`-long) array
+        if t_start is not None and t_end is not None and sampling_rate is not None:
+            n = int(np.round((t_end - t_start) * sampling_rate / cnst.MILLISECONDS_PER_SECOND)) + 1
+            return np.zeros(max(n, min_num_samples or 0), dtype=bool)
         return np.zeros(min_num_samples or 0, dtype=bool)
     if all(isinstance(e, BaseEvent) for e in data):
-        # data is of type EventSequenceType
-        return _events_to_boolean_channel(channel_type_lower, data, sampling_rate, min_num_samples)
+        return _events_to_boolean_channel(
+            channel_type_lower, data, sampling_rate, min_num_samples, t_start=t_start, t_end=t_end
+        )
     if all(isinstance(l, UnparsedEventLabelType) for l in data):
-        # data is of type UnparsedEventLabelSequenceType
         return _labels_to_boolean_channel(channel_type_lower, data)
     unknown_types = set([
         type(datum) for datum in data if not (isinstance(datum, BaseEvent) or isinstance(datum, UnparsedEventLabelType))
@@ -218,40 +223,33 @@ def _events_to_boolean_channel(
         channel_type: str,
         events: EventSequenceType,
         sampling_rate: float,
-        min_num_samples=None,
-) -> (np.ndarray, np.ndarray):
+        min_num_samples: Optional[int] = None,
+        t_start: Optional[float] = None,
+        t_end: Optional[float] = None,
+) -> np.ndarray:
     """
     Converts the given events to a boolean array (MNE-style event channel), indicating either event onsets or offsets.
 
     :param channel_type: either 'start'/'onset' or 'end'/'offset'
     :param events: array-like of Event objects
     :param sampling_rate: the sampling rate of the recorded data
-    :param min_num_samples: the number of samples in the output sequence. If None, the number of samples is determined
-        by the total duration of the provided events.
+    :param min_num_samples: minimal number of samples in the output sequence
+    :param t_start: optional recording start time (ms) anchoring sample 0
+    :param t_end: optional recording end time (ms) extending the output channel
 
     :return: array of boolean values, where `True` indicates the event onset or offset
     """
     if sampling_rate is None:
         raise ValueError("`sampling_rate` is required when `data` is a sequence of Event objects")
-    global_start_time = min(e.start_time for e in events)
-    global_end_time = max(e.end_time for e in events)
-    # +1 because an event spanning `duration` ms covers `duration * sr / 1000 + 1` samples:
-    # `duration` is end_time - start_time, so an n-sample event has duration (n-1) * dt.
-    num_samples = calculate_num_samples(global_start_time, global_end_time, sampling_rate, 1) + 1
-    if min_num_samples is not None:
-        num_samples = max(num_samples, min_num_samples)
-    bool_channel = np.zeros(num_samples, dtype=bool)
     channel_type = channel_type.lower()
     if channel_type not in {cnst.START_STR, cnst.ONSET_STR, cnst.END_STR, cnst.OFFSET_STR}:
         raise ValueError(f"Invalid channel type: {channel_type}")
+    num_samples, spans = events_to_sample_spans(
+        events, sampling_rate, min_num_samples=min_num_samples, t_start=t_start, t_end=t_end
+    )
+    bool_channel = np.zeros(num_samples, dtype=bool)
     is_onset = channel_type in {cnst.START_STR, cnst.ONSET_STR}
-    for e in events:
-        corrected_time = (e.start_time if is_onset else e.end_time) - global_start_time
-        sample = int(np.round(corrected_time * sampling_rate / cnst.MILLISECONDS_PER_SECOND))
-        if not 0 <= sample < num_samples:
-            raise IndexError(
-                f"Event {'onset' if is_onset else 'offset'} maps to sample {sample}, outside the "
-                f"{num_samples}-sample channel; `min_num_samples` is too small for these events"
-            )
+    for start_sample, end_sample in spans:
+        sample = start_sample if is_onset else end_sample
         bool_channel[sample] = True
     return bool_channel
