@@ -286,3 +286,16 @@ class TestConfigDefaultsAreResolvedLive(unittest.TestCase):
         self.assertEqual(expected_ps, event._pixel_size)
         self.assertEqual(self._cnfg.SCREEN_MONITOR[cnst.RESOLUTION_STR], (1000, 500))
         self.assertNotIn("pixel_outside_screen", event.get_outlier_reasons())
+
+    def test_default_kinematic_outlier_thresholds_flag_extreme_events(self):
+        t_sac = np.arange(0.0, 22.0, 2.0)
+        x_sac = np.linspace(100.0, 1800.0, len(t_sac))
+        y_sac = np.full(len(t_sac), 500.0)
+        sac = SaccadeEvent(t=t_sac, x=x_sac, y=y_sac)
+        self.assertIn(cnst.MAX_VELOCITY_STR, sac.get_outlier_reasons())
+
+        t_fix = np.arange(0.0, 100.0, 2.0)
+        x_fix = np.where(np.arange(len(t_fix)) % 2 == 0, 500.0, 1200.0)
+        y_fix = np.full(len(t_fix), 500.0)
+        fix = FixationEvent(t=t_fix, x=x_fix, y=y_fix)
+        self.assertIn(cnst.MAX_ACCELERATION_STR, fix.get_outlier_reasons())

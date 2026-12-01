@@ -9,8 +9,8 @@ import peyes
 
 import analysis.utils as u
 import analysis.statistics._helpers as h
-from peyes._utils.visualization_utils import make_empty_figure
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
+from peyes.visualize import make_empty_figure
 
 ###################
 
@@ -180,15 +180,15 @@ def multi_threshold_figures(
             detectors = u.sort_labelers(met_frame.columns.get_level_values(u.PRED_STR).unique())
             for j, det in enumerate(detectors):
                 if det not in gt_cols:
-                    # current detector is a prediction labeler (detection algorithm)
                     det_name = det.strip().removesuffix("Detector")
                     det_color = u.get_labeler_color(det_name, j, colors)
                     dash = None
-                if det in gt_cols and show_other_gt:
-                    # current detector is a GT labeler, and we want to refer to it as "Other GT"
+                elif show_other_gt:
                     det_name = "Other GT"
                     det_color = "#bab0ac"
                     dash = "dot"
+                else:
+                    continue
                 met_det_frame = met_frame.xs(det, level=u.PRED_STR, axis=1, drop_level=True)
                 thresholds = met_det_frame.index.get_level_values(peyes.constants.THRESHOLD_STR).unique()
                 mean = met_det_frame.mean(axis=1)
@@ -216,10 +216,10 @@ def multi_threshold_figures(
                     )
             y_range = u.METRICS_CONFIG[met][2] if met in u.METRICS_CONFIG else None
             fig.update_yaxes(row=r + 1, col=c + 1, range=y_range)
-        title = title if title else (
+        fig_title = title if title else (
                 "Samples Channel :: SDT Metrics <br>" + f"<sup>(GT: {gt}  Channel: {channel_type})</sup>"
         )
-        fig.update_layout(title=title)
+        fig.update_layout(title=fig_title)
         figures[gt] = fig
     return figures
 
@@ -292,8 +292,8 @@ def multi_channel_figure(
                         )
                     )
             if c == 0:
-                yaxis_title = yaxis_title if yaxis_title else metric.replace("_", " ").lower()
-                fig.update_yaxes(title_text=yaxis_title, row=r + 1, col=1)
+                y_title = yaxis_title if yaxis_title else metric.replace("_", " ").lower()
+                fig.update_yaxes(title_text=y_title, row=r + 1, col=1)
             if r == len(channel_types) - 1:
                 fig.update_xaxes(title_text="Threshold (samples)", row=len(channel_types), col=c + 1)
     fig.update_layout(
@@ -325,7 +325,7 @@ def _extract_sdt_subframe(
         sub_frame = h.extract_subframe(
             sub_frame, level=peyes.constants.CHANNEL_TYPE_STR, value=channel_type, axis=0, drop_single_values=False
         )
-    if threshold:
+    if threshold is not None:
         sub_frame = h.extract_subframe(
             sub_frame, level=peyes.constants.THRESHOLD_STR, value=threshold, axis=0, drop_single_values=False
         )

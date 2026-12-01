@@ -6,10 +6,24 @@ from tqdm import tqdm
 
 import peyes
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
-from peyes.sample_metrics._calculate_metrics import _GLOBAL_METRICS, _SDT_METRICS
 
 import analysis.utils as u
 import analysis.process._helpers as h
+
+_GLOBAL_METRICS = frozenset({
+    peyes.constants.ACCURACY_STR,
+    peyes.constants.BALANCED_ACCURACY_STR,
+    peyes.constants.COHENS_KAPPA_STR,
+    peyes.constants.MCC_STR,
+    peyes.constants.COMPLEMENT_NLD_STR,
+})
+_SDT_METRICS = frozenset({
+    peyes.constants.RECALL_STR,
+    peyes.constants.PRECISION_STR,
+    peyes.constants.F1_STR,
+    peyes.constants.D_PRIME_STR,
+    peyes.constants.CRITERION_STR,
+})
 
 
 def run_default(
@@ -39,9 +53,9 @@ def run_default(
     try:
         sdt_metrics = pd.read_pickle(sdt_metrics_path)
     except FileNotFoundError:
-        sdt_metric_names = _SDT_METRICS
+        sdt_metric_names = set(_SDT_METRICS)
         if not pos_labels:
-            sdt_metric_names -= {peyes.constants.D_PRIME_STR, peyes.constants.CRITERION_STR}
+            sdt_metric_names = sdt_metric_names - {peyes.constants.D_PRIME_STR, peyes.constants.CRITERION_STR}
         sdt_metrics = calculate_sdt_sample_metrics(
             labels, u.DATASET_ANNOTATORS[dataset_name], metrics=sdt_metric_names, pos_labels=pos_labels
         )

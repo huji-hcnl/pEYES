@@ -10,6 +10,7 @@ from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
 
 import analysis.utils as u
 import analysis.statistics._helpers as h
+from analysis.statistics.matched_sdt import _parse_threshold
 
 ########################
 
@@ -83,12 +84,12 @@ def wilcoxon_signed_rank(
         scheme_matched_features.index.unique(),
         key=lambda met: u.METRICS_CONFIG[met][1] if met in u.METRICS_CONFIG else ord(met[0])
     )
-    gt_columns = scheme_matched_features.columns.get_level_values(u.GT_STR).unique()
+    gt_columns = set(scheme_matched_features.columns.get_level_values(u.GT_STR).unique()) | u.ANNOTATOR_NAMES
     statistics, pvalues, Ns = {}, {}, {}
     for i, feat in enumerate(features):
         alternative = 'two-sided' if peyes.constants.DIFFERENCE_STR in feat else 'greater'
         gt_series = scheme_matched_features.xs(gt_col, level=u.GT_STR, axis=1).loc[feat]
-        gt_df = gt_series.unstack().drop(columns=gt_columns, errors='ignore')
+        gt_df = gt_series.unstack().drop(columns=list(gt_columns), errors='ignore')
         for j, det in enumerate(gt_df.columns):
             vals = gt_df[det].explode().dropna().values.astype(float)
             if feat in [f"{peyes.constants.TIME_STR}_overlap", f"{peyes.constants.TIME_STR}_iou"]:
@@ -130,10 +131,11 @@ def distributions_figure(
         )
     if not title:
         split_scheme = matching_scheme.split("_")
-        scheme_name, scheme_threshold = "_".join(split_scheme[:-1]), int(split_scheme[-1])
+        scheme_name = "_".join(split_scheme[:-1]) if len(split_scheme) > 1 else matching_scheme
+        scheme_threshold = _parse_threshold(matching_scheme) if len(split_scheme) > 1 else ""
         threshold_str = f"{scheme_threshold:.2f}(a.u.)" if isinstance(scheme_threshold, float) else f"{scheme_threshold} (samples)"
         title = ("Matched Events :: Features <br>" +
-                 f"<sup>({u.MATCHING_SCHEME_STR.replace("_", " ").title()}: {scheme_name.replace("_", " ").title()}  " +
+                 f"<sup>({u.MATCHING_SCHEME_STR.replace('_', ' ').title()}: {scheme_name.replace('_', ' ').title()}  " +
                  f"Threshold: {threshold_str}</sup>")
     fig = h.distributions_figure(
         subframe, gt1=gt1, gt2=gt2, colors=colors, title=title,
