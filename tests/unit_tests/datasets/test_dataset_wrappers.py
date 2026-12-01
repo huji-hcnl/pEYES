@@ -56,19 +56,19 @@ class TestLoadDataset(unittest.TestCase):
         """ "  LUND2013 " and "lund2013" both reach the Lund2013 loader. """
         for name in ("  LUND2013 ", "lund2013"):
             with self.subTest(name=name), mock.patch.object(Lund2013DatasetLoader, "load", return_value=_DF) as load:
-                self.assertIs(_DF, peyes.datasets.load_dataset.load_dataset(name))
+                self.assertIs(_DF, peyes.datasets.load_dataset(name))
                 load.assert_called_once_with(None, False, False)
 
     def test_unknown_dataset_is_rejected(self):
         """ An unrecognised name raises NotImplementedError. """
         with self.assertRaises(NotImplementedError):
-            peyes.datasets.load_dataset.load_dataset("not_a_dataset")
+            peyes.datasets.load_dataset("not_a_dataset")
 
     def test_saving_requires_a_directory(self):
         """ save=True without a directory raises ValueError before any download starts. """
         with mock.patch("peyes._DataModels.DatasetLoader.req.get") as get:
             with self.assertRaises(ValueError):
-                peyes.datasets.load_dataset.load_dataset("Lund2013", None, save=True)
+                peyes.datasets.load_dataset("Lund2013", None, save=True)
         get.assert_not_called()
 
     def test_cached_pickle_is_read_without_touching_the_network(self):
@@ -133,6 +133,11 @@ class TestGetMetadata(unittest.TestCase):
         """ An unrecognised name raises NotImplementedError. """
         with self.assertRaises(NotImplementedError):
             peyes.datasets.get_metadata("nope")
+
+    def test_mutating_returned_articles_does_not_mutate_loader_state(self):
+        meta = peyes.datasets.get_metadata("lund2013", show=False)
+        meta["articles"].append("mutated")
+        self.assertNotIn("mutated", Lund2013DatasetLoader.articles())
 
 
 if __name__ == "__main__":
