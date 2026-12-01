@@ -87,5 +87,8 @@ def transition_matrix(
     Returns a DataFrame where rows indicate the origin event-label and columns indicate the destination event-label.
     """
     labels = list(EventLabelEnum)
-    matrix = _transition_matrix([e.label for e in seq], normalize_rows)
-    return matrix.reindex(index=labels, columns=labels, fill_value=0)
+    matrix = _transition_matrix([e.label for e in seq], normalize_rows=False)
+    matrix = matrix.reindex(index=labels, columns=labels, fill_value=0)
+    if normalize_rows:
+        matrix = matrix.div(matrix.sum(axis=1), axis=0)
+    return matrix
