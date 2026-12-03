@@ -32,7 +32,9 @@ class TestMetricUtils(unittest.TestCase):
         self.assertEqual((tp/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, None))
         self.assertEqual((tp/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, "macmillan"))
         self.assertEqual((tp/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, "loglinear"))
-        self.assertEqual((tp/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, "foo"))
+        self.assertRaises(ValueError, _dprime_rates, p, n, pp, tp, "foo")
+        self.assertEqual((np.nan, np.nan), _dprime_rates(10, 2.5, 8, 5, "loglinear"))
+        self.assertEqual((np.nan, np.nan), _dprime_rates(10, 0.5, 5, 5, "macmillan"))
         tp = 10
         self.assertEqual((tp/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, None))
         self.assertEqual((1-0.5/p, (pp-tp)/n), _dprime_rates(p, n, pp, tp, "macmillan"))
@@ -55,7 +57,7 @@ class TestMetricUtils(unittest.TestCase):
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, None)[0], exp)
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, "macmillan")[0], exp)
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, "loglinear")[0], exp)
-        self.assertEqual(dprime_and_criterion(p, n, pp, tp, "foo")[0], exp)
+        self.assertRaises(ValueError, dprime_and_criterion, p, n, pp, tp, "foo")
         tp = 10
         self.assertTrue(np.isinf(dprime_and_criterion(p, n, pp, tp, None)[0]))
         self.assertEqual(
@@ -74,7 +76,7 @@ class TestMetricUtils(unittest.TestCase):
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, None)[1], exp)
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, "macmillan")[1], exp)
         self.assertEqual(dprime_and_criterion(p, n, pp, tp, "loglinear")[1], exp)
-        self.assertEqual(dprime_and_criterion(p, n, pp, tp, "foo")[1], exp)
+        self.assertRaises(ValueError, dprime_and_criterion, p, n, pp, tp, "foo")
         tp = 10
         self.assertTrue(np.isnan(dprime_and_criterion(p, n, pp, tp, None)[1]))
         self.assertEqual(

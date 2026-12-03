@@ -7,10 +7,12 @@ from tqdm import tqdm
 
 import peyes
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
-from peyes._DataModels.EventLabelEnum import EventLabelEnum
 
 import analysis.utils as u
 import analysis.process._helpers as h
+
+_ALL_LABELS = tuple(peyes.parse_label(i) for i in range(6))
+_UNDEFINED_LABEL = peyes.parse_label(0)
 
 
 def run_default(
@@ -120,7 +122,7 @@ def _calculation_wrapper(
 ) -> dict:
     pred_labelers = h.check_labelers(labels, pred_labelers)
     if pos_labels is None:
-        pos_labels = [l for l in EventLabelEnum]
+        pos_labels = list(_ALL_LABELS)
     elif isinstance(pos_labels, UnparsedEventLabelType):
         pos_labels = [peyes.parse_label(pos_labels)]
     else:
@@ -139,10 +141,10 @@ def _calculation_wrapper(
             if trial_gt_labels.size == 0:
                 continue
             gt_min_iteration = np.nanmin(trial_gt_labels.columns.get_level_values(peyes.constants.ITERATION_STR))
-            gt_labels = labels[tr, gt_lblr, gt_min_iteration].dropna().values.flatten()
+            gt_labels = labels[tr, gt_lblr, gt_min_iteration].dropna().values.flatten().copy()
             if gt_labels.size == 0:
                 continue
-            gt_labels[~np.isin(gt_labels, pos_labels)] = EventLabelEnum.UNDEFINED
+            gt_labels[~np.isin(gt_labels, pos_labels)] = _UNDEFINED_LABEL
             for pred_lblr in pred_labelers:
                 try:
                     pred_labels_all_iters = labels.xs(
@@ -153,10 +155,10 @@ def _calculation_wrapper(
                 for pred_it in pred_labels_all_iters.columns.get_level_values(peyes.constants.ITERATION_STR).unique():
                     if (pred_lblr == gt_lblr) and (pred_it == gt_min_iteration):
                         continue
-                    pred_labels = pred_labels_all_iters[pred_it].dropna().values.flatten()
+                    pred_labels = pred_labels_all_iters[pred_it].dropna().values.flatten().copy()
                     if pred_labels.size == 0:
                         continue
-                    pred_labels[~np.isin(pred_labels, pos_labels)] = EventLabelEnum.UNDEFINED
+                    pred_labels[~np.isin(pred_labels, pos_labels)] = _UNDEFINED_LABEL
                     results[(tr, gt_lblr, pred_lblr, pred_it)] = {
                         "onset": onset_func(gt_labels, pred_labels),
                         "offset": offset_func(gt_labels, pred_labels)

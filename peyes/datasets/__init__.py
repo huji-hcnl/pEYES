@@ -1,6 +1,6 @@
 import pandas as pd
 
-from peyes.datasets.load_dataset import load_dataset as _load_dataset
+from peyes.datasets.load_dataset import load_dataset
 from peyes.datasets.get_metadata import get_metadata
 
 
@@ -13,7 +13,7 @@ def lund2013(directory: str = None, save: bool = False, verbose: bool = False) -
     :param verbose: bool; if True, prints additional information during the loading process
     :return: a DataFrame containing the Lund2013 dataset
     """
-    return _load_dataset("Lund2013", directory, save, verbose)
+    return load_dataset("Lund2013", directory, save, verbose)
 
 
 def irf(directory: str = None, save: bool = False, verbose: bool = False) -> pd.DataFrame:
@@ -23,9 +23,9 @@ def irf(directory: str = None, save: bool = False, verbose: bool = False) -> pd.
     :param directory: str; the directory to load the dataset from or save the dataset to
     :param save: bool; if True, the dataset is saved to the specified directory
     :param verbose: bool; if True, prints additional information during the loading process
-    :return: a DataFrame containing the Lund2013 dataset
+    :return: a DataFrame containing the IRF dataset
     """
-    return _load_dataset("IRF", directory, save, verbose)
+    return load_dataset("IRF", directory, save, verbose)
 
 
 def hfc(directory: str = None, save: bool = False, verbose: bool = False) -> pd.DataFrame:
@@ -35,9 +35,9 @@ def hfc(directory: str = None, save: bool = False, verbose: bool = False) -> pd.
     :param directory: str; the directory to load the dataset from or save the dataset to
     :param save: bool; if True, the dataset is saved to the specified directory
     :param verbose: bool; if True, prints additional information during the loading process
-    :return: a DataFrame containing the Lund2013 dataset
+    :return: a DataFrame containing the HFC dataset
     """
-    return _load_dataset("HFC", directory, save, verbose)
+    return load_dataset("HFC", directory, save, verbose)
 
 
 def gazecom(directory: str = None, save: bool = False, verbose: bool = False) -> pd.DataFrame:
@@ -47,6 +47,6 @@ def gazecom(directory: str = None, save: bool = False, verbose: bool = False) ->
     :param directory: str; the directory to load the dataset from or save the dataset to
     :param save: bool; if True, the dataset is saved to the specified directory
     :param verbose: bool; if True, prints additional information during the loading process
-    :return: a DataFrame containing the Lund2013 dataset
+    :return: a DataFrame containing the GazeCom dataset
     """
-    return _load_dataset("GazeCom", directory, save, verbose)
+    return load_dataset("GazeCom", directory, save, verbose)

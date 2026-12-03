@@ -116,7 +116,7 @@ class TestColumnOrder(unittest.TestCase):
         self.assertNotIn("subject_group", GazeComDatasetLoader.column_order())
 
 
-def _lund2013_mat_bytes(labels) -> bytes:
+def _lund2013_mat_bytes(labels, zero_indices=()) -> bytes:
     """
     A minimal but real `.mat` file matching what `Lund2013DatasetLoader.__read_eyetracker_data` expects:
     a (1,1) MATLAB struct named `ETdata` with scalar/vector fields, round-tripped through scipy exactly like
@@ -128,6 +128,8 @@ def _lund2013_mat_bytes(labels) -> bytes:
     pos[:, 0] = np.arange(n) * 2000.0  # microsecond timestamps
     pos[:, 3] = np.linspace(400, 420, n)  # right eye x
     pos[:, 4] = np.linspace(300, 320, n)  # right eye y
+    if zero_indices:
+        pos[list(zero_indices), 3:5] = 0.0
     pos[:, 5] = labels
     struct_dtype = [("sampFreq", "O"), ("viewDist", "O"), ("screenDim", "O"), ("screenRes", "O"), ("pos", "O")]
     et_struct = np.zeros((1, 1), dtype=struct_dtype)
@@ -174,11 +176,12 @@ class TestLund2013ParseResponse(unittest.TestCase):
         )
 
     def test_zero_zero_coordinates_are_nanned_as_missing(self):
-        mat = _lund2013_mat_bytes([1, 1, 1])
+        mat = _lund2013_mat_bytes([1, 1, 1], zero_indices=(1,))
         response = self._fixture({self._PREFIX + "S2_img_stimB_labelled_RA.mat": mat})
         df = Lund2013DatasetLoader._parse_response(response, verbose=False)
         s2_rows = df[df["subject_id"] == "S2"]
-        self.assertFalse(s2_rows["x"].isna().any())  # sanity: real coordinates aren't NaN
+        self.assertEqual([False, True, False], list(s2_rows["x"].isna()))
+        self.assertEqual([False, True, False], list(s2_rows["y"].isna()))
 
     def test_stimulus_type_and_name_parsed_from_filename(self):
         response = self._fixture({
@@ -322,6 +325,15 @@ class TestGazeComParseResponse(unittest.TestCase):
         self.assertEqual("subj03", df["subject_id"].iloc[0])
         self.assertEqual("beach_01", df["stimulus_name"].iloc[0])
         self.assertEqual("video", df["stimulus_type"].iloc[0])
+
+    def test_load_zipfile_from_local_directory(self):
+        arff_text = self._arff_text([(0, 500, 300, 0.9, 1, 1, 1)])
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            zip_path = os.path.join(tmp_dir, "gazecom_annotations-master.zip")
+            with open(zip_path, "wb") as f:
+                f.write(_zip_bytes({f"{self._PREFIX}/beach/subj04_beach.arff": arff_text}))
+            df = GazeComDatasetLoader.load_zipfile(root=tmp_dir, verbose=False)
+        self.assertEqual("subj04", df["subject_id"].iloc[0])
 
 
 class TestDownloadAndLoad(unittest.TestCase):

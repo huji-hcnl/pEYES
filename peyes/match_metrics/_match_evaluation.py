@@ -63,7 +63,7 @@ def precision_recall_f1(
     p, n, pp, tp = _extract_contingency_values(ground_truth, prediction, matches, positive_label)
     recall = tp / p if p > 0 else np.nan
     precision = tp / pp if pp > 0 else np.nan
-    f1 = 2 * (precision * recall) / (precision + recall) if precision + recall > 0 else np.nan
+    f1 = 2 * tp / (p + pp) if (p + pp) > 0 else np.nan
     return precision, recall, f1
 
 

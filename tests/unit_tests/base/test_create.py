@@ -63,6 +63,18 @@ class TestBooleanChannel(unittest.TestCase):
     def test_invalid_channel_type(self):
         self.assertRaises(ValueError, peyes.create_boolean_channel, "sideways", self.LABELS)
 
+    def test_300hz_round_trip_and_shared_t_bounds_and_empty_create_events(self):
+        t_300 = np.arange(2) * (1000.0 / 300.0)
+        evs_300 = peyes.create_events([EventLabelEnum.FIXATION, EventLabelEnum.FIXATION], t=t_300)
+        ch_300 = peyes.create_boolean_channel("offset", evs_300, sampling_rate=300.0)
+        self.assertTrue(np.array_equal(ch_300, np.array([False, True])))
+        ch_padded = peyes.create_boolean_channel(
+            "onset", self._events(), sampling_rate=self.SR, t_start=-4.0, t_end=12.0
+        )
+        self.assertEqual(9, len(ch_padded))
+        self.assertTrue(ch_padded[2] and ch_padded[5])
+        self.assertEqual([], peyes.create_events([], t=np.array([])))
+
 
 class TestChannelSdtThreshold(unittest.TestCase):
 
@@ -85,3 +97,45 @@ class TestChannelSdtThreshold(unittest.TestCase):
         self.assertRaises(
             ValueError, peyes.channel_metrics.onset_detection_metrics, self.LABELS, self.LABELS, threshold=[],
         )
+
+
+class TestSetConfigValidation(unittest.TestCase):
+
+    def setUp(self):
+        import copy
+        import peyes._DataModels.config as cnfg
+        self._cnfg = cnfg
+        self._vd = cnfg.VIEWER_DISTANCE
+        self._monitor = copy.deepcopy(cnfg.SCREEN_MONITOR)
+        self._mapping = copy.deepcopy(cnfg.EVENT_MAPPING)
+
+    def tearDown(self):
+        self._cnfg.VIEWER_DISTANCE = self._vd
+        self._cnfg.SCREEN_MONITOR.clear()
+        self._cnfg.SCREEN_MONITOR.update(self._monitor)
+        self._cnfg.EVENT_MAPPING.clear()
+        self._cnfg.EVENT_MAPPING.update(self._mapping)
+
+    def test_viewer_distance_and_screen_monitor_reject_non_positive_or_non_finite(self):
+        for bad in (0, -10.0, np.nan, np.inf, -np.inf):
+            with self.assertRaises(ValueError):
+                peyes.set_viewer_distance(bad)
+            with self.assertRaises(ValueError):
+                peyes.set_screen_monitor(width_cm=bad)
+            with self.assertRaises(ValueError):
+                peyes.set_screen_monitor(width_px=bad)
+        self.assertEqual(self._monitor, self._cnfg.SCREEN_MONITOR)
+
+    def test_event_configurations_validate_bounds_atomically(self):
+        before = dict(self._cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION])
+        with self.assertRaises(ValueError):
+            peyes.set_event_configurations("fixation", min_duration=500, max_duration=100)
+        with self.assertRaises(ValueError):
+            peyes.set_event_configurations("fixation", min_duration=5000)
+        with self.assertRaises(ValueError):
+            peyes.set_event_configurations("fixation", max_velocity=np.inf)
+        with self.assertRaises(ValueError):
+            peyes.set_event_configurations("fixation", min_velocity=200, max_velocity=100)
+        self.assertEqual(before, self._cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION])
+        peyes.set_event_configurations("fixation", min_velocity=np.nan, hex_color="112233")
+        self.assertEqual("#112233", self._cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION]["color"])

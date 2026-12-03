@@ -12,11 +12,18 @@ from peyes._utils.event_utils import parse_label
 from peyes._utils.metric_utils import normalized_levenshtein_distance as _nld
 from peyes._utils.metric_utils import dprime_and_criterion as _dprime_and_criterion
 
-_GLOBAL_METRICS = {
+_GLOBAL_METRICS = frozenset({
     cnst.ACCURACY_STR, cnst.BALANCED_ACCURACY_STR, cnst.COHENS_KAPPA_STR, cnst.MCC_STR, cnst.COMPLEMENT_NLD_STR,
-}
-_SDT_METRICS = {
+})
+_SDT_METRICS = frozenset({
     cnst.RECALL_STR, cnst.PRECISION_STR, cnst.F1_STR, cnst.D_PRIME_STR, cnst.CRITERION_STR
+})
+_METRIC_ALIASES = {
+    "d'": cnst.D_PRIME_STR,
+    "dprime": cnst.D_PRIME_STR,
+    "mathew's_correlation": cnst.MCC_STR,
+    "cohen_kappa": cnst.COHENS_KAPPA_STR,
+    "1_nld": cnst.COMPLEMENT_NLD_STR,
 }
 
 
@@ -43,7 +50,9 @@ def calculate(
         - "f1"
         - "d_prime" or "d'"
         - "criterion"
-    :param pos_labels: the positive labels to consider for recall, precision, f1-score, d-prime, and criterion
+    :param pos_labels: the positive labels to consider for recall, precision, f1-score, d-prime, and criterion.
+        When multiple labels are passed, recall/precision/f1 combine per-label scores via `average`, whereas
+        d-prime and criterion pool `pos_labels` into a single binary positive class.
     :param verbose: if True, display a progress bar
 
     :keyword average: the averaging strategy for recall, precision, and f1-score. default is "weighted"
@@ -64,11 +73,14 @@ def calculate(
     results: Dict[str, float] = {}
     for metric in tqdm(metrics, desc="Calculating Metrics", disable=not verbose):
         metric_lower = metric.lower().strip().replace(" ", "_").replace("-", "_").removesuffix("_score")
+        metric_lower = _METRIC_ALIASES.get(metric_lower, metric_lower)
         if metric_lower in _GLOBAL_METRICS:
             results[metric] = _calculate_global_metrics(ground_truth, prediction, metric_lower)
         elif metric_lower in _SDT_METRICS:
-            average = kwargs.get("average", "weighted").lower().strip()
-            correction = kwargs.get("correction", "loglinear").lower().strip()
+            raw_avg = kwargs.get("average", "weighted")
+            average = "weighted" if raw_avg is None else raw_avg.lower().strip()
+            raw_corr = kwargs.get("correction", "loglinear")
+            correction = None if raw_corr is None else raw_corr.lower().strip()
             results[metric] = _calculate_sdt_metrics(
                 ground_truth, prediction, metric_lower, pos_labels, average, correction
             )
@@ -86,11 +98,11 @@ def _calculate_global_metrics(
         return met.accuracy_score(ground_truth, prediction)
     if metric == cnst.BALANCED_ACCURACY_STR:
         return met.balanced_accuracy_score(ground_truth, prediction)
-    if metric == cnst.MCC_STR or metric == "mathew's_correlation":
+    if metric == cnst.MCC_STR:
         return met.matthews_corrcoef(ground_truth, prediction)
-    if metric == cnst.COHENS_KAPPA_STR or metric == "cohen_kappa":
+    if metric == cnst.COHENS_KAPPA_STR:
         return met.cohen_kappa_score(ground_truth, prediction)
-    if metric == cnst.COMPLEMENT_NLD_STR or metric == "1_nld":
+    if metric == cnst.COMPLEMENT_NLD_STR:
         nld = _nld(ground_truth, prediction)
         return 1 - nld
     raise NotImplementedError(f"Unknown metric:\t{metric}")
@@ -102,10 +114,10 @@ def _calculate_sdt_metrics(
         metric: str,
         pos_labels: Optional[Union[UnparsedEventLabelType, UnparsedEventLabelSequenceType]] = None,
         average: str = "weighted",
-        correction: str = "loglinear",
+        correction: Optional[str] = "loglinear",
 ) -> float:
-    average = average.lower().strip()
-    is_sdt_metric = metric in {"dprime", "d'", cnst.D_PRIME_STR, cnst.CRITERION_STR}
+    average = "weighted" if average is None else average.lower().strip()
+    is_sdt_metric = metric in {cnst.D_PRIME_STR, cnst.CRITERION_STR}
     if is_sdt_metric and pos_labels is None:
         # M-7: unlike recall/precision/f1 (which treat `None` as "all labels" without issue), d-prime/criterion
         # need a real positive/negative split - `None` collapses `n` to 0 and every SDT rate to NaN, silently.

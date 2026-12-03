@@ -1,29 +1,25 @@
 """
-Regenerates `lund2013_slice_golden.pkl` from `lund2013_slice.pkl` by running the real pipeline
+Regenerates `synthetic_slice_golden.pkl` from `synthetic_slice.pkl` by running the pipeline
 (`tests/regression_tests/_harness.py::run_slice`).
 
-Run this under the floor-pinned dependency versions declared in `pyproject.toml` (not whatever's in the
-active dev environment) - e.g. a throwaway venv with Python 3.12 and the exact `numpy`/`pandas`/`scipy`/etc.
-floors installed. The golden file is meant to represent "the declared minimum-supported environment", not
-"whatever happened to be installed when someone last ran this".
-
-Only rerun this deliberately, after confirming any resulting diff in the golden file is an intentional
-change to detection/matching/metrics behavior - not to silence a failing `test_dependency_drift.py`.
+Run this under the floor-pinned dependency versions declared in `pyproject.toml` (Python 3.12 with floor
+`numpy`/`pandas`/`scipy` pins) so the golden pickle is readable across both floor and latest environments.
 
 Usage (from the repo root, with PYTHONPATH set to the repo root):
     python tests/regression_tests/fixtures/generate_golden.py
 """
 import os
 
-import tests.regression_tests._harness as harness
 import pandas as pd
 
+import tests.regression_tests._harness as harness
+
 _FIXTURES_DIR = os.path.dirname(os.path.abspath(__file__))
-_INPUT_PATH = os.path.join(_FIXTURES_DIR, "lund2013_slice.pkl")
-_GOLDEN_PATH = os.path.join(_FIXTURES_DIR, "lund2013_slice_golden.pkl")
+_INPUT_PATH = os.path.join(_FIXTURES_DIR, "synthetic_slice.pkl")
+_GOLDEN_PATH = os.path.join(_FIXTURES_DIR, "synthetic_slice_golden.pkl")
 
 
-def main():
+def main() -> None:
     dataset = pd.read_pickle(_INPUT_PATH)
     golden = harness.run_slice(dataset)
     pd.to_pickle(golden, _GOLDEN_PATH)

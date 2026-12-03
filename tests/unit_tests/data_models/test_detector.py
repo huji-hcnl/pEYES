@@ -182,6 +182,23 @@ class TestBaseDetectorPipeline(unittest.TestCase):
             if label != EventLabelEnum.UNDEFINED:
                 self.assertGreaterEqual(count, min_samples, f"{label} run of {count} samples is shorter than the {min_samples}-sample minimum")
 
+    def test_short_finite_missing_dropout_and_exact_min_duration_preserved_and_series_inputs(self):
+        import pandas as pd
+        t, x, y = _make_trial(fixation_samples=40, saccade_amplitude_deg=0.0, num_saccades=0)
+        x_int = x.astype(int)
+        x_int[20] = -1  # 1-sample dropout (< min_event_samples), must be masked to NaN rather than treated as pixel -1
+        det = IVTDetector(missing_value=-1, min_event_duration=6, pad_blinks_ms=0)
+        labels, _ = det.detect(pd.Series(t), list(x_int), pd.Series(y))
+        self.assertNotIn(EventLabelEnum.SACCADE, labels)
+
+        # Event of exact length min_event_samples flanked by UNDEFINED must survive postprocessing (DET-8)
+        t_s, x_s, y_s = _make_trial(fixation_samples=30, saccade_amplitude_deg=10.0, num_saccades=1, saccade_samples=3)
+        x_s[:29] = np.nan
+        x_s[34:] = np.nan
+        det_exact = IVTDetector(missing_value=np.nan, min_event_duration=6, pad_blinks_ms=0)
+        labels_exact, _ = det_exact.detect(t_s, x_s, y_s, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(3, sum(1 for l in labels_exact if l == EventLabelEnum.SACCADE))
+
 
 class TestIVTDetector(unittest.TestCase):
 
@@ -257,6 +274,13 @@ class TestIVVTDetector(unittest.TestCase):
         t, x, y = _make_trial(fixation_samples=50, saccade_amplitude_deg=10.0, num_saccades=1)
         labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertIn(EventLabelEnum.SACCADE, labels[50:56])
+
+    def test_rejects_smooth_pursuit_threshold_at_or_above_saccade_threshold(self):
+        with self.assertRaises(ValueError):
+            IVVTDetector(
+                missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+                saccade_velocity_threshold=30, smooth_pursuit_velocity_threshold=30,
+            )
 
 
 class TestIDTDetector(unittest.TestCase):
@@ -337,6 +361,22 @@ class TestIDTDetector(unittest.TestCase):
         out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertTrue(all(out[:10] == EventLabelEnum.FIXATION))
         self.assertTrue(all(out[10:] == EventLabelEnum.SACCADE))
+
+    def test_distinct_fixations_do_not_coalesce_and_short_tail_or_nan_window_rejected(self):
+        det = IDTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
+            dispersion_threshold=2.7, window_duration=55.0,
+        )
+        # 3.5 deg saccade over 12 samples at 500 Hz previously coalesced both fixations into one 3.5 deg fixation
+        t, x, y = _make_trial(fixation_samples=80, saccade_amplitude_deg=3.5, num_saccades=1, saccade_samples=12)
+        labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        fix_runs = [cnt for lbl, cnt in _label_runs(labels) if lbl == EventLabelEnum.FIXATION]
+        self.assertEqual(2, len(fix_runs))
+        self.assertIn(EventLabelEnum.SACCADE, labels)
+        with self.assertRaises(ValueError):
+            IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=-10.0)
+        with self.assertRaises(UnsupportedSamplingRateError):
+            det.detect(t[:10], x[:10], y[:10], _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
 
 
 class TestIDVTDetector(unittest.TestCase):
@@ -617,7 +657,7 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
     def test_all_nan_window_is_not_a_high_pso(self):
         """ Guards D-7: an all-NaN comparison window gives a PSO that is not high, without any warning. """
         v = self._pso_velocities()
-        v[21:24] = np.nan
+        v[20:24] = np.nan
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0), 1: (22, 22, 24, 50.0)})
@@ -685,21 +725,21 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
             self.assertEqual({}, nh._detect_psos(v, info))
 
     def test_pso_ends_at_the_first_local_minimum_after_the_last_sample_above_threshold(self):
-        """ Guards D-31: the PSO end is the later local minimum (25), not the last above-threshold sample (23). """
+        """ Guards D-31 & DET-1: PSO starts at sac_offset_idx (20) and ends at local minimum (25, end-exclusive). """
         v = np.full(60, 10.0)
         v[10:20] = 300.0
         v[21], v[22], v[23], v[24], v[25], v[26] = 10.0, 60.0, 70.0, 40.0, 20.0, 30.0
         pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0)})
-        self.assertEqual((21, 25, False), tuple(pso_info[0]))
+        self.assertEqual((20, 25, False), tuple(pso_info[0]))
 
     def test_pso_without_a_later_minimum_keeps_its_last_above_threshold_end(self):
-        """ Guards D-31: if the data ends before any minimum below the threshold, the PSO ends where it did before. """
+        """ Guards D-31 & DET-1: if data ends before any minimum below threshold, end_idx is len(v) (end-exclusive). """
         v = np.full(30, 10.0)
         v[10:20] = 300.0
         v[21], v[22], v[23], v[24] = 10.0, 60.0, 70.0, 80.0
         v[25:] = np.linspace(75.0, 55.0, 5)
         pso_info = self._nh()._detect_psos(v, {0: (10, 15, 20, 50.0)})
-        self.assertEqual((21, 29, False), tuple(pso_info[0]))
+        self.assertEqual((20, 30, False), tuple(pso_info[0]))
 
 
     # blink-bounded searches: a NaN is never a local minimum, so only the blink mask can stop a search
@@ -752,7 +792,7 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         v[21:29] = [10.0, 60.0, 70.0, np.nan, np.nan, 20.0, 5.0, 20.0]
         info = {0: (10, 15, 20, 50.0)}
         blink = self._mask(len(v), slice(24, 26))
-        self.assertEqual((21, 24, False), tuple(self._nh()._detect_psos(v, info, is_blink=blink)[0]))
+        self.assertEqual((20, 24, False), tuple(self._nh()._detect_psos(v, info, is_blink=blink)[0]))
         self.assertEqual(27, self._nh()._detect_psos(v, info)[0][1])
 
     def test_pso_window_is_bounded_by_a_blink(self):
@@ -1062,10 +1102,10 @@ class TestFrozenDefaultsFollowLiveConfig(unittest.TestCase):
 
     def test_idt_window_duration_follows_the_setter(self):
         import peyes
-        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=12345)
+        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=1234)
         det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
-        self.assertEqual(12345, det._window_duration)
-        self.assertEqual(12345, IDTDetector.get_default_params()["window_duration"])
+        self.assertEqual(1234, det._window_duration)
+        self.assertEqual(1234, IDTDetector.get_default_params()["window_duration"])
 
     def test_nh_duration_defaults_follow_the_setters(self):
         import peyes
@@ -1108,9 +1148,75 @@ class TestFrozenDefaultsFollowLiveConfig(unittest.TestCase):
     def test_explicit_argument_still_overrides_the_live_default(self):
         """ The None-sentinel resolution must not swallow an explicitly-passed value. """
         import peyes
-        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=12345)
+        peyes.set_event_configurations(EventLabelEnum.FIXATION, min_duration=1234)
         det = IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=99)
         self.assertEqual(99, det._window_duration)
+
+
+class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
+
+    def test_nh_saccade_to_pso_to_fixation_has_no_gap_and_uses_end_exclusive_spans(self):
+        nh = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        nh._sr = 500.0
+        v = np.full(60, 10.0)
+        v[10:20] = 300.0
+        v[20], v[21], v[22], v[23], v[24], v[25], v[26] = 60.0, 70.0, 40.0, 20.0, 30.0, 12.0, 11.0
+        sac_info = {0: (10, 15, 20, 50.0)}
+        pso_info = nh._detect_psos(v, sac_info)
+        self.assertEqual((20, 23, False), tuple(pso_info[0]))
+        out = NHDetector._classify_samples(
+            np.full(len(v), EventLabelEnum.UNDEFINED, dtype=np.int8),
+            np.zeros(len(v), dtype=bool), sac_info, pso_info, True,
+        )
+        self.assertTrue(np.all(out[:10] == EventLabelEnum.FIXATION))
+        self.assertTrue(np.all(out[10:20] == EventLabelEnum.SACCADE))
+        self.assertTrue(np.all(out[20:23] == EventLabelEnum.PSO))
+        self.assertTrue(np.all(out[23:] == EventLabelEnum.FIXATION))
+        self.assertNotIn(EventLabelEnum.UNDEFINED, out)
+
+    def test_nh_enforces_min_fixation_duration_and_init_rejects_negative_durations(self):
+        t, x, y = _make_trial_at_rate(500.0, num_saccades=3, seed=4)
+        nh = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, min_fixation_duration=500.0)
+        labels, _ = nh.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        for lbl, cnt in _label_runs(labels):
+            if lbl == EventLabelEnum.FIXATION:
+                self.assertGreaterEqual(cnt, nh.min_fixation_samples)
+        for cls in (NHDetector, REMoDNaVDetector):
+            for kw in ("min_saccade_duration", "min_fixation_duration", "max_pso_duration"):
+                with self.assertRaises(ValueError):
+                    cls(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, **{kw: -5.0})
+
+    def test_interior_transitions_across_detectors_have_no_spurious_undefined_gaps(self):
+        t, x, y = _make_trial_at_rate(500.0, num_saccades=4, seed=11)
+        detectors = [
+            IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
+            IVVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
+            IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7),
+            IDVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7),
+            EngbertDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
+            NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
+            REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, show_warnings=False),
+        ]
+        for det in detectors:
+            with self.subTest(detector=det.name):
+                det._sr = 500.0
+                raw = det._detect_impl(
+                    t, x.copy(), y.copy(),
+                    np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8),
+                    _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM,
+                )
+                runs = _label_runs(raw)
+                interior = runs[1:-1] if len(runs) > 2 else []
+                for idx_r, (lbl, cnt) in enumerate(interior, start=1):
+                    if lbl == EventLabelEnum.UNDEFINED:
+                        left_lbl, right_lbl = runs[idx_r - 1][0], runs[idx_r + 1][0]
+                        self.assertNotEqual(
+                            (left_lbl, right_lbl),
+                            (EventLabelEnum.SACCADE, EventLabelEnum.PSO),
+                            f"{det.name} left a {cnt}-sample SACCADE-to-PSO gap",
+                        )
+                        if not isinstance(det, REMoDNaVDetector):
+                            self.fail(f"{det.name}._detect_impl left an interior {cnt}-sample UNDEFINED gap")
 
 
 if __name__ == "__main__":

@@ -32,6 +32,15 @@ def features_by_labels(events: EventSequenceType) -> pd.DataFrame:
 _ALIASES = {"onset": cnst.START_TIME_STR, "offset": cnst.END_TIME_STR, "center": cnst.CENTER_PIXEL_STR}
 
 
+def _extract_column(summaries: list, name: str) -> np.ndarray:
+    if name == BaseEvent._OUTLIER_REASONS_STR:
+        arr = np.empty(len(summaries), dtype=object)
+        for idx, s in enumerate(summaries):
+            arr[idx] = s[name]
+        return arr
+    return np.array([s[name] for s in summaries])
+
+
 def get_features(
         events: EventSequenceType, *features: str, verbose: bool = False
 ) -> Dict[str, np.ndarray]:
@@ -48,11 +57,9 @@ def get_features(
     :raises ValueError: if a requested feature name isn't recognized
     """
     resolved_names = [_resolve_feature_name(feat) for feat in features]
-    # summarize each event once, regardless of how many features are requested, rather than recomputing a
-    # full summary per requested feature
     summaries = [event.summary() for event in tqdm(events, desc="Event Features", disable=not verbose)]
     return {
-        feat: np.array([s[name] for s in summaries]) for feat, name in zip(features, resolved_names)
+        feat: _extract_column(summaries, name) for feat, name in zip(features, resolved_names)
     }
 
 

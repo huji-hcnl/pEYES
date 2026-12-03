@@ -2,10 +2,9 @@
 # pEYES
 ## A Python Package for Eye-Tracking Researchers
 
-pEYES is a Python package for robust, quantitative comparisons of eye-movement (EM) detection algorithms, i.e.,
-algorithms that classify raw gaze samples into events such as fixations and saccades. It implements seven widely used
-algorithms and evaluates them against human-annotated ground-truth datasets across more than 20 sample-, event-,
-match-, and boundary-level metrics.
+pEYES is a Python package for quantitative evaluation of eye-movement (EM) detection algorithms that classify raw gaze
+samples into events such as fixations and saccades. It implements seven widely used algorithms and benchmarks them
+against human-annotated ground-truth datasets across more than 20 sample-, event-, match-, and boundary-level metrics.
 
 Using pEYES, [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) compared seven detection algorithms
 against two human-annotated datasets and found that no single algorithm is universally optimal: performance varied by
@@ -40,8 +39,8 @@ pip install -e .
 ```
 
 Upgrading or reproducing [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5)? Version 1.0.0 fixes
-article-facing issues and therefore changes reported values; install `pip install "peyes<1"` to reproduce the article's
-pipeline, and see [Versioning](#versioning) and [CHANGELOG.md](CHANGELOG.md) for breaking changes and known issues.
+article-facing issues and therefore changes reported values; run `pip install "peyes<1"` to reproduce the article's
+pipeline, and see [Versioning](#versioning) and [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md) for breaking changes and known issues.
 
 ## Usage
 pEYES is designed for scientific use by anyone with basic Python familiarity. Public functions and submodules carry
@@ -51,14 +50,15 @@ import peyes
 help(peyes.create_detector)
 help(peyes.event_metrics)
 ```
-For a step-by-step walkthrough of the entire public API, see the [User Guide](docs/User%20Guide/README.md) notebooks in
+For a step-by-step walkthrough of the entire public API, see the [User Guide](https://github.com/huji-hcnl/pEYES/blob/main/docs/User%20Guide/README.md) notebooks in
 `docs/User Guide/`.
 
 ## Citation & License
-The pEYES package (`peyes/`, `tests/`, and `docs/`) is distributed under the MIT License (see [LICENSE](LICENSE)).
-The `analysis/` directory (the scripts and notebooks behind the article) and the article itself are licensed under
-CC BY 4.0 (see [analysis/LICENSE](analysis/LICENSE)). Individual datasets and upstream detection libraries carry their
-own licenses; check each dataset's or detector's metadata before redistribution.
+The pEYES package (`peyes/`, `tests/`, and `docs/`) is distributed under the MIT License (see [LICENSE](https://github.com/huji-hcnl/pEYES/blob/main/LICENSE));
+the PyPI source distribution (`sdist`) ships only pure-MIT package and unit-test sources, excluding repository-only
+`analysis/` and `tests/regression_tests/`. The `analysis/` directory (the scripts and notebooks behind the article) and
+the article itself are licensed under CC BY 4.0 (see [analysis/LICENSE](https://github.com/huji-hcnl/pEYES/blob/main/analysis/LICENSE)). Individual datasets and upstream detection
+libraries carry their own licenses; check each dataset's or detector's metadata before redistribution.
 
 If you use this package in your research, please cite [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5):
 ```bibtex
@@ -87,11 +87,14 @@ her assistance in publishing this package.
 [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. Releases 0.2.0 to 0.2.2
 fix non-article-facing bugs, improve performance, and add Python 3.14 support while **reproducing v0.1.0's detection,
 matching, and metric values bit-for-bit on the article's datasets and pipeline** (a few printed numbers in the paper
-come from earlier notebook runs or transcription typos; see [CHANGELOG.md](CHANGELOG.md)).
+come from earlier notebook runs or transcription typos; see [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md)).
 
-Version 1.0.0 deliberately **departs** from the article: it fixes the remaining code-review findings whose correction
-alters reported numbers (angular velocities, velocity-threshold conversions, and the Engbert, NH, REMoDNaV, I-DVT, and
-I-DT detectors). Re-running the article's full analysis under v1.0.0 changes none of its conclusions (no omnibus test
-changes significance, effect-size category, or direction; on HFC, NH ranks ahead of Engbert in 8 of 14 Friedman tests,
-never significantly after multiple-comparison correction), but numerical values differ. See [CHANGELOG.md](CHANGELOG.md)
-for the complete list of changes and their measured impact on the published results.
+Version 1.0.0 deliberately **departs** from the article: it resolves the deferred algorithmic and metric issues whose
+correction alters reported numbers (angular velocities, velocity-threshold conversions, event matching and boundary
+alignment, and the Engbert, NH, REMoDNaV, I-DVT, and I-DT detectors). Re-running the article's full analysis under
+v1.0.0 changes none of its headline conclusions: no omnibus test changes significance or direction, and 52 of 54 keep
+their effect-size band. Although the top-ranked detector shifts in 11 of 36 Friedman tests (including NH ahead of
+Engbert in 10 of 14 on HFC), none of those rank changes is significant in any seven-detector Nemenyi post-hoc test
+(`p >= 0.98`). Because underlying numerical values differ, see
+[CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md) for the complete list of changes and their
+measured impact on the published results.

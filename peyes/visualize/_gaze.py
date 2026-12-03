@@ -1,6 +1,7 @@
 from typing import Tuple, Union
 from collections import Counter
 
+import cv2
 import numpy as np
 import plotly.graph_objects as go
 from scipy.ndimage import gaussian_filter
@@ -47,7 +48,7 @@ def gaze_heatmap(
 
     :return: the figure.
     """
-    x, y = __verify_same_length(x, y)
+    x, y = __verify_same_length(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
     bg = vis_utils.create_image(
         resolution,
         image=kwargs.get("bg_image", None),
@@ -55,8 +56,9 @@ def gaze_heatmap(
         color_format=kwargs.get("bg_image_format", "BGR"),
         default_color=kwargs.get("bg_color", "#ffffff"),
     )
+    bg_rgba = cv2.cvtColor(bg, cv2.COLOR_BGRA2RGBA)
     fig = go.Figure(
-        data=go.Image(z=bg),
+        data=go.Image(z=bg_rgba),
         layout=dict(width=resolution[0], height=resolution[1], margin=dict(l=0, r=0, b=0, t=0)),
     )
     sig = kwargs.get("sigma", 10.0)
@@ -134,10 +136,11 @@ def gaze_over_time(
 
     :return: the figure.
     """
+    x_arr, y_arr, t_arr = np.asarray(x, dtype=float), np.asarray(y, dtype=float), np.asarray(t, dtype=float)
     if v is not None:
-        x, y, t, v = __verify_same_length(x, y, t, v)
+        x, y, t, v = __verify_same_length(x_arr, y_arr, t_arr, np.asarray(v, dtype=float))
     else:
-        x, y, t = __verify_same_length(x, y, t)
+        x, y, t = __verify_same_length(x_arr, y_arr, t_arr)
     mode = kwargs.get('mode', 'lines')
     line_width = kwargs.get('line_width', 2)
     marker_size = kwargs.get("marker_size", 4)
@@ -172,9 +175,13 @@ def gaze_over_time(
         )
 
         # align y-axis scales on (0_1, 0_2) and (max-val_1, max-val_2)
-        v_max = np.nanmax(v)
-        xy_max = max(np.nanmax(x), np.nanmax(y))
-        scaleratio = xy_max / v_max if v_max else 1  # avoid a division by zero for constant/zero velocity (V-11)
+        if np.all(np.isnan(v)) or (np.all(np.isnan(x)) and np.all(np.isnan(y))):
+            raise ValueError("Cannot align secondary velocity axis when all gaze or velocity samples are NaN")
+        v_max = float(np.nanmax(v))
+        xy_max = float(np.nanmax(np.concatenate([x, y])))
+        if v_max < 0 or xy_max < 0:
+            raise ValueError("Cannot align secondary velocity axis when maximum gaze or velocity is negative")
+        scaleratio = xy_max / v_max if (v_max > 0 and xy_max > 0) else 1
         fig.update_layout(yaxis2=dict(scaleanchor='y', scaleratio=scaleratio, constraintoward='bottom'))
 
     else:
@@ -239,20 +246,27 @@ def _visualize_gaze_trajectory(
         marker_colorscale: str = "Jet",
         marker_colorbar_title: str = None,
 ) -> go.Figure:
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
     if isinstance(marker_color, str):
-        # np.full_like(x, marker_color) tries to cast the color string into x's own (numeric) dtype and
-        # raises; build a plain object array of the color string instead (V-9).
         marker_color = np.full(len(x), marker_color, dtype=object)
-    if isinstance(marker_size, int) or isinstance(marker_size, float):
-        marker_size = np.full_like(x, marker_size)
-    if isinstance(marker_alpha, int) or isinstance(marker_alpha, float):
-        marker_alpha = np.full_like(x, marker_alpha)
+    else:
+        marker_color = np.asarray(marker_color)
+    if isinstance(marker_size, (int, float, np.number)):
+        marker_size = np.full(len(x), float(marker_size), dtype=float)
+    else:
+        marker_size = np.asarray(marker_size, dtype=float)
+    if isinstance(marker_alpha, (int, float, np.number)):
+        marker_alpha = np.full(len(x), float(marker_alpha), dtype=float)
+    else:
+        marker_alpha = np.asarray(marker_alpha, dtype=float)
     x, y, marker_color, marker_size, marker_alpha = __verify_markers(x, y, marker_color, marker_size, marker_alpha)
     bg = vis_utils.create_image(
         resolution, image=bg_image, color_format=bg_image_format, alpha=bg_alpha, default_color=bg_color
     )
+    bg_rgba = cv2.cvtColor(bg, cv2.COLOR_BGRA2RGBA)
     fig = go.Figure(
-        data=go.Image(z=bg, colormodel='rgba256'),
+        data=go.Image(z=bg_rgba, colormodel='rgba256'),
         layout=dict(width=resolution[0], height=resolution[1], margin=dict(l=0, r=0, b=0, t=0)),
     )
     fig.add_trace(go.Scatter(
@@ -288,11 +302,12 @@ def __verify_markers(
 
 def __verify_same_length(*arrays: np.ndarray) -> Tuple[np.ndarray, ...]:
     """  Verifies all input arrays are one dimensional and have the same length.  """
-    if not all(is_one_dimensional(arr) for arr in arrays):
+    coerced = [np.asarray(arr) for arr in arrays]
+    if not all(is_one_dimensional(arr) for arr in coerced):
         raise ValueError("All arrays must be one-dimensional")
-    if not all(len(arr) == len(arrays[0]) for arr in arrays):
+    if not all(len(arr) == len(coerced[0]) for arr in coerced):
         raise ValueError("All arrays must have the same length")
-    return tuple(arr.reshape(-1) for arr in arrays)
+    return tuple(arr.reshape(-1) for arr in coerced)
 
 
 def __pixel_counts(

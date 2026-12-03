@@ -1,6 +1,8 @@
 from abc import ABC
 from typing import Dict, Union, Callable
 
+import numpy as np
+
 from peyes._DataModels.Event import BaseEvent, EventSequenceType
 
 OneToOneEventMatchesType = Dict[BaseEvent, BaseEvent]
@@ -82,7 +84,7 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
             if not all(len(v) == 1 for v in matches.values()):
                 raise ValueError("Multiple matches for a GT event")
             matches = {k: v[0] for k, v in matches.items()}
-            if len(matches.values()) != len(set(matches.values())):
+            if len(matches.values()) != len({id(v) for v in matches.values()}):
                 raise ValueError("Matched predictions are not unique")
         return matches
 
@@ -154,7 +156,8 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         Matches the predicted event with maximum intersection-over-union with each ground-truth event, above a minimal value.
         """
         return EventMatcher.generic_matching(
-            ground_truth, predictions, allow_cross_matching, min_iou=min_iou, reduction="iou"
+            ground_truth, predictions, allow_cross_matching,
+            min_overlap=-float("inf"), min_iou=min_iou, reduction="iou"
         )
 
     @staticmethod
@@ -168,7 +171,8 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         Matches the predicted event with minimum L2-timing-offset with each ground-truth event, below a maximum l2 value.
         """
         return EventMatcher.generic_matching(
-            ground_truth, predictions, allow_cross_matching, max_l2_timing_offset=max_l2, reduction="l2"
+            ground_truth, predictions, allow_cross_matching,
+            min_overlap=-float("inf"), min_iou=-float("inf"), max_l2_timing_offset=max_l2, reduction="l2"
         )
 
     @staticmethod
@@ -183,6 +187,7 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         """
         return EventMatcher.generic_matching(
             ground_truth, predictions, allow_cross_matching,
+            min_overlap=-float("inf"), min_iou=-float("inf"),
             max_onset_difference=max_onset_difference, reduction="onset difference"
         )
 
@@ -198,6 +203,7 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         """
         return EventMatcher.generic_matching(
             ground_truth, predictions, allow_cross_matching,
+            min_overlap=-float("inf"), min_iou=-float("inf"),
             max_offset_difference=max_offset_difference, reduction="offset difference"
         )
 
@@ -216,9 +222,19 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         """
         return EventMatcher.generic_matching(
             ground_truth, predictions, allow_cross_matching,
+            min_overlap=-float("inf"), min_iou=-float("inf"),
             max_onset_difference=max_onset_difference, max_offset_difference=max_offset_difference,
             reduction=reduction
         )
+
+    @staticmethod
+    def _passes_min(val_fn: Callable[[], float], threshold: float) -> bool:
+        if np.isneginf(threshold):
+            return True
+        val = val_fn()
+        if threshold == 0:
+            return bool(val > 0)
+        return bool(val >= threshold)
 
     @staticmethod
     def __find_matches(
@@ -246,12 +262,14 @@ class EventMatcher(ABC):  # noqa: B024  # see code review B-6: a module of stati
         """
         if not allow_cross_matching:
             predictions = [p for p in predictions if p.label == gt.label]
-        predictions = [p for p in predictions if
-                       gt.time_overlap(p) >= min_overlap and
-                       gt.time_iou(p) >= min_iou and
-                       gt.time_l2(p) <= max_l2_timing_offset and
-                       abs(p.start_time - gt.start_time) <= max_onset_latency and
-                       abs(p.end_time - gt.end_time) <= max_offset_latency]
+        predictions = [
+            p for p in predictions
+            if EventMatcher._passes_min(lambda p=p: gt.time_overlap(p), min_overlap)
+            and EventMatcher._passes_min(lambda p=p: gt.time_iou(p), min_iou)
+            and gt.time_l2(p) <= max_l2_timing_offset
+            and abs(p.start_time - gt.start_time) <= max_onset_latency
+            and abs(p.end_time - gt.end_time) <= max_offset_latency
+        ]
         return predictions
 
     @staticmethod

@@ -21,7 +21,7 @@ Source of truth for how coding agents use git in this repository (referenced by 
 ## Testing cadence
 
 - **Per commit:** run only the tests covering what changed.
-- **Before merging into `dev`:** run the full suite (`python -m unittest discover -s tests`) and `ruff check peyes tests`, reporting any failure plainly.
+- **Before merging into `dev`:** run the full suite (`python -m unittest discover -s tests`) and `ruff check peyes tests "docs/User Guide"`, reporting any failure plainly.
 
 ## Backup tags
 

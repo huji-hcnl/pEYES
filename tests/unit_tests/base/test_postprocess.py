@@ -40,11 +40,12 @@ class TestEventsToLabels(unittest.TestCase):
         )
 
     def test_round_trip_at_other_sampling_rates(self):
-        for sr in (100.0, 250.0, 1000.0):
+        for sr in (100.0, 250.0, 300.0, 1000.0):
             with self.subTest(sampling_rate=sr):
                 self._assert_round_trip(
                     [EventLabelEnum.FIXATION] * 5 + [EventLabelEnum.SACCADE] * 3, sr
                 )
+        self._assert_round_trip([EventLabelEnum.FIXATION] * 2, 300.0)
 
     def test_output_length_matches_input(self):
         labels = [EventLabelEnum.FIXATION] * 7 + [EventLabelEnum.BLINK] * 4

@@ -1,5 +1,5 @@
 import copy
-from typing import List
+from typing import Collection, List, Optional
 
 import numpy as np
 
@@ -35,8 +35,9 @@ def pair_boolean_arrays(arr1: np.ndarray, arr2: np.ndarray) -> np.ndarray:
     diffs = abs(arr1_idxs[:, None] - arr2_idxs[None, :])
     if diffs.size == 0:
         return np.empty((0, 2), dtype=int)
-    rowwise_argmin = np.stack([diffs.argmin(0), np.arange(diffs.shape[1])]).T
-    colwise_argmin = np.stack([np.arange(diffs.shape[0]), diffs.argmin(1)]).T
+    tie_cost = 2 * diffs + (arr2_idxs[None, :] < arr1_idxs[:, None])
+    rowwise_argmin = np.stack([tie_cost.argmin(0), np.arange(diffs.shape[1])]).T
+    colwise_argmin = np.stack([np.arange(diffs.shape[0]), tie_cost.argmin(1)]).T
     is_matching = (rowwise_argmin[:, None] == colwise_argmin).all(-1).any(1)
     idxs = rowwise_argmin[is_matching]
     matching_indices = np.stack([arr1_idxs[idxs[:, 0]], arr2_idxs[idxs[:, 1]]]).T
@@ -51,13 +52,19 @@ def get_chunk_indices(arr) -> List[np.ndarray]:
     if not is_one_dimensional(arr):
         raise ValueError("arr must be one-dimensional")
     arr = np.asarray(arr).reshape(-1)   # is_one_dimensional also accepts (1, n) and (n, 1)
+    if len(arr) == 0:
+        return []
     indices = np.arange(len(arr))
     split_on = np.nonzero(np.diff(arr))[0] + 1  # +1 because we want to include the last index of each chunk
     chunk_indices = np.split(indices, split_on)
     return chunk_indices
 
 
-def merge_chunks(arr: np.ndarray, max_samples_between: int) -> np.ndarray:
+def merge_chunks(
+        arr: np.ndarray,
+        max_samples_between: int,
+        exclude_values: Optional[Collection] = None,
+) -> np.ndarray:
     """
     Splits the input array into chunks of identical values. If two chunks of the same value are separated by a chunk
     of a different value, and the middle chunk is shorter/equal to `max_samples_between`, it is set to the same value as
@@ -78,6 +85,8 @@ def merge_chunks(arr: np.ndarray, max_samples_between: int) -> np.ndarray:
         right_chunk_val = arr_copy[chunk_indices[i + 1][0]]
         if left_chunk_val != right_chunk_val:
             # skip if the left and right chunks have different values
+            continue
+        if exclude_values is not None and left_chunk_val in exclude_values:
             continue
         arr_copy[middle_chunk] = left_chunk_val
     return arr_copy

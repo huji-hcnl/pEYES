@@ -46,6 +46,19 @@ class TestParseData(unittest.TestCase):
         parsed = peyes.parse_data(raw)
         self.assertEqual([False, True, False], list(parsed["x"].isna()))
 
+    def test_int_float_status_and_finite_missing_preserve_preexisting_nans(self):
+        raw = pd.DataFrame({
+            "t": [0, 1, 2, 3],
+            "x": [10, -1, 30, 40],
+            "y": [20.0, 21.0, np.nan, 41.0],
+            "status": [1, 1, 1, 0],
+        })
+        parsed = peyes.parse_data(raw, missing_data_value=-1)
+        self.assertEqual([False, True, True, True], list(parsed["x"].isna()))
+        self.assertEqual([False, True, True, True], list(parsed["y"].isna()))
+        with self.assertRaises(ValueError):
+            peyes.parse_data(pd.DataFrame({"t": [0, 1], "x": [1.0, 2.0], "y": [3.0, 4.0], "status": [1, 2]}))
+
     def test_input_frame_is_not_modified(self):
         """ parse_data works on a copy, so the caller's frame keeps its names and values. """
         raw = self.RAW.copy()

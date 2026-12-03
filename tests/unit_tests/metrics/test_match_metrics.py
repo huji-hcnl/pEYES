@@ -52,6 +52,12 @@ class TestContingencyValues(unittest.TestCase):
         )
         self.assertEqual((1.0, 1.0, 1.0), (precision, recall, f1))
 
+    def test_zero_true_positives_with_positive_events_gives_zero_f1(self):
+        precision, recall, f1 = peyes.match_metrics.precision_recall_f1(
+            self.GT, self.PRED, {}, "saccade"
+        )
+        self.assertEqual((0.0, 0.0, 0.0), (precision, recall, f1))
+
 
 class TestMatchRatio(unittest.TestCase):
 

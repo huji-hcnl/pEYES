@@ -93,6 +93,14 @@ class TestDetectionMetrics(unittest.TestCase):
         with self.assertRaises(ValueError):
             CM.offset_detection_metrics(GT, PRED, threshold=[])
 
+    def test_shifted_event_sequences_share_origin_and_zero_tp_gives_zero_f1(self):
+        gt_ev = [peyes.create_events("fixation", t=np.array([100.0, 110.0]))]
+        pred_ev = [peyes.create_events("fixation", t=np.array([106.0, 116.0]))]
+        np.testing.assert_array_equal([3], CM.onset_differences(gt_ev, pred_ev, sampling_rate=500.0))
+        res = CM.onset_detection_metrics(gt_ev, pred_ev, threshold=[0, 3], sampling_rate=500.0)
+        self.assertEqual(0.0, res.loc[0, "f1"])
+        self.assertEqual(1.0, res.loc[3, "f1"])
+
 
 if __name__ == "__main__":
     unittest.main()

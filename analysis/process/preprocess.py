@@ -44,6 +44,7 @@ def run_default(
         dataset_name: str, detectors: List[BaseDetector], verbose: bool = True
 ) -> (pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame):
     start = time.time()
+    u.configure_article_outlier_bounds()
     if verbose:
         print(f"Running full pipeline on {dataset_name}...")
     dataset = u.load_dataset(dataset_name, verbose=True)
@@ -83,6 +84,7 @@ def detect_labels_and_events(
         overwrite_label: Union[UnparsedEventLabelType, UnparsedEventLabelSequenceType] = 2,
         verbose: bool = True,
 ) -> (pd.DataFrame, pd.DataFrame, pd.DataFrame):
+    u.configure_article_outlier_bounds()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         if overwrite_label is None and num_iterations > 1:
@@ -181,9 +183,10 @@ def match_events(
                         continue
                     matches = dict()
                     for scheme_name, match_params in matching_schemes.items():
-                        match_params[_MATCH_BY_STR] = match_params.get(_MATCH_BY_STR, scheme_name)
+                        params = dict(match_params)
+                        params[_MATCH_BY_STR] = params.get(_MATCH_BY_STR, scheme_name)
                         matches[scheme_name] = peyes.match(
-                            gt_events, pred_events, allow_xmatch=allow_xmatch, **match_params
+                            gt_events, pred_events, allow_xmatch=allow_xmatch, **params
                         )
                     results[(tr, gt_labeler, pred_labeler, pred_it)] = matches
     results = pd.DataFrame.from_dict(results, orient="columns")
