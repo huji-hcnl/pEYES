@@ -90,6 +90,8 @@ outlier bounds added in `0.2.0` reachable.
   `missing_data_value` is finite; `create_events` handles empty inputs; `calculate_accelerations` returns length-1
   `[NaN]` on 1-sample inputs; and `BaseEvent` canonicalizes `-0.0` and `NaN` in `__eq__` / `__hash__`, defines
   zero-duration overlap at identical timestamps, and silences all-`NaN` dispersion warnings on blinks.
+- `peyes.match()` and `peyes.match_multiple()` parse each `ignore_events` entry as a label, so string labels (e.g.,
+  `{"blink"}`) now exclude those events instead of being silently ignored, and unknown label names raise `KeyError`.
 - `sample_metrics.calculate` accepts documented `"d'"`, `transition_matrix(..., normalize_rows=True)` yields `NaN` on
   absent-label rows, and `event_metrics` returns `dtype=object` arrays for `"outlier_reasons"`.
 - `GazeComDatasetLoader.load_zipfile` uses `os.path` on extracted local filesystem paths, and `BaseDatasetLoader`
