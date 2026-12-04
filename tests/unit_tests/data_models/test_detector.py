@@ -707,6 +707,23 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         arr = np.array([10.0, 8.0, 3.0, 7.0, 9.0, 11.0, 13.0, 15.0])
         self.assertEqual(2, NHDetector._find_local_minimum_index(arr, idx=6, min_thresh=np.inf, move_back=True))
 
+    def test_local_minimum_requires_strictly_smaller_neighbours(self):
+        """ A flat plateau is not a local minimum: the search goes on to the strict minimum, or to the edge (None). """
+        forward = np.array([9.0, 6.0, 4.0, 4.0, 4.0, 2.0, 5.0, 8.0])
+        self.assertEqual(5, NHDetector._find_local_minimum_index(forward, idx=1, min_thresh=np.inf, move_back=False))
+        backward = np.array([8.0, 5.0, 2.0, 4.0, 4.0, 4.0, 6.0, 9.0])
+        self.assertEqual(2, NHDetector._find_local_minimum_index(backward, idx=6, min_thresh=np.inf, move_back=True))
+        only_plateau = np.array([9.0, 4.0, 4.0, 4.0, 4.0])
+        self.assertIsNone(NHDetector._find_local_minimum_index(only_plateau, idx=1, min_thresh=np.inf))
+
+    def test_saccade_offset_skips_a_velocity_plateau_to_the_strict_minimum(self):
+        """ The offset search crosses the 3-sample plateau (below OfT) and ends at the strict minimum after it. """
+        v = np.full(40, 10.0)
+        v[10:13] = 300.0
+        v[13], v[14:17], v[17], v[18:] = 100.0, 30.0, 15.0, 40.0
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)
+        self.assertEqual(17, info[0][2])
+
     @classmethod
     def _saccade_mask(cls, v: np.ndarray) -> np.ndarray:
         info = cls._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)
