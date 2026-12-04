@@ -700,13 +700,15 @@ class IDVTDetector(IDTDetector, IVTDetector):
         # saccade_velocity_threshold was passed here until it got overwritten below - fragile, and needed
         # duplicated validation to paper over it. Setting every attribute directly removes that dependency.
         BaseDetector.__init__(self, missing_value, min_event_duration, pad_blinks_ms, name)
-        if dispersion_threshold <= 0:
-            raise ValueError("Dispersion threshold must be positive")
+        if not np.isfinite(dispersion_threshold) or dispersion_threshold <= 0:
+            raise ValueError("Dispersion threshold must be a positive finite number")
         self._dispersion_threshold = dispersion_threshold
         # D-13-style live resolution (was bound to IDTDetector._DEFAULT_WINDOW_DURATION, frozen at
         # class-definition time; now reads the same live config IDTDetector itself resolves to).
         if window_duration is None:
             window_duration = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.MIN_DURATION_STR]
+        if not np.isfinite(window_duration) or window_duration <= 0:
+            raise ValueError("Window duration must be a positive finite number")
         self._window_duration = window_duration
         if saccade_velocity_threshold <= 0:
             raise ValueError("Saccade velocity threshold must be positive")

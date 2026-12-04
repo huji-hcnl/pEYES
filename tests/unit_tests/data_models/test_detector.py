@@ -505,6 +505,16 @@ class TestIDVTDetector(unittest.TestCase):
         self.assertEqual(99.0, det._saccade_velocity_threshold)
         self.assertNotEqual(IVTDetector._DEFAULT_SACCADE_VELOCITY_THRESHOLD, det._saccade_velocity_threshold)
 
+    def test_rejects_non_positive_or_non_finite_window_and_dispersion(self):
+        """ I-DVT must reject what I-DT rejects, instead of failing later on a degenerate window. """
+        for kwargs in (
+                {"window_duration": 0.0}, {"window_duration": -10.0}, {"window_duration": np.nan},
+                {"window_duration": np.inf}, {"dispersion_threshold": np.nan}, {"dispersion_threshold": np.inf},
+        ):
+            with self.subTest(**kwargs):
+                with self.assertRaises(ValueError):
+                    IDVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, **kwargs)
+
     def test_all_three_thresholds_set_correctly_together(self):
         det = IDVTDetector(
             missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
