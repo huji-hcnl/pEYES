@@ -478,6 +478,9 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
         single sample. Otherwise, label the current sample as saccade and start a new window in the next sample
     4. Repeat until the end of the gaze data
 
+    A window holds `window_size` valid samples and crosses the non-blink NaN samples between them. A blink ends
+    the window like a data edge, and each blink-free segment is processed as a separate trial.
+
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
     :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
@@ -541,41 +544,62 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
         px_threshold = self._get_global_threshold(
             self.dispersion_threshold_deg, "px", viewer_distance_cm, pixel_size_cm
         )
-        start_idx, end_idx = 0, ws
-        is_fixation = False
-        prev_fix_start: Optional[int] = None
-        prev_fix_end: Optional[int] = None
-        while end_idx <= len(t):
-            finite_count = int(np.sum(is_valid_xy[start_idx:end_idx]))
-            dispersion = line_dispersion(x[start_idx:end_idx], y[start_idx:end_idx]) if finite_count >= ws else np.inf
-            can_open_fixation = dispersion < px_threshold
-            if can_open_fixation and not is_fixation and prev_fix_start is not None:
-                if (start_idx - prev_fix_end) < min_gap:
-                    if line_dispersion(x[prev_fix_start:end_idx], y[prev_fix_start:end_idx]) >= px_threshold:
-                        can_open_fixation = False
-            if can_open_fixation:
-                is_fixation = True
-                labels[start_idx:end_idx] = EventLabelEnum.FIXATION
-                end_idx += 1
-            elif is_fixation:
-                prev_fix_start = start_idx
-                prev_fix_end = end_idx - 1
-                start_idx = end_idx - 1
-                end_idx = start_idx + ws
-                is_fixation = False
-            else:
-                labels[start_idx] = EventLabelEnum.SACCADE if is_valid_xy[start_idx] else EventLabelEnum.UNDEFINED
-                start_idx += 1
-                end_idx = start_idx + ws
-        if not is_fixation and start_idx < len(t):
-            tail_valid = is_valid_xy[start_idx:len(t)]
-            labels[start_idx:len(t)] = np.where(tail_valid, EventLabelEnum.SACCADE, EventLabelEnum.UNDEFINED)
+        n = len(t)
+        seg_start = 0
+        while seg_start < n:
+            if is_blink[seg_start]:
+                seg_start += 1
+                continue
+            _, seg_end = self._blink_bounds(is_blink, seg_start, n)
+            self._label_segment(x, y, is_valid_xy, labels, seg_start, seg_end, ws, min_gap, px_threshold)
+            seg_start = seg_end
         labels[is_blink] = EventLabelEnum.BLINK
         self._metadata.update({
             f"{self.__DISPERSION_THRESHOLD_STR}_deg": self.dispersion_threshold_deg,
             f"{self.__DISPERSION_THRESHOLD_STR}_px": px_threshold,
         })
         return labels
+
+    @staticmethod
+    def _label_segment(
+            x: np.ndarray,
+            y: np.ndarray,
+            is_valid_xy: np.ndarray,
+            labels: np.ndarray,
+            seg_start: int,
+            seg_end: int,
+            ws: int,
+            min_gap: int,
+            px_threshold: float,
+    ) -> None:
+        """
+        Labels, in place, one blink-free segment `[seg_start, seg_end)` as if it were a whole trial. Windows hold `ws`
+        valid samples and cross the NaN samples between them. A fixation spans its first to last valid sample.
+        """
+        valid = seg_start + np.flatnonzero(is_valid_xy[seg_start:seg_end])
+        m = len(valid)
+        prev_fix_start: Optional[int] = None
+        prev_break: Optional[int] = None
+        k = 0
+        while k + ws <= m:
+            start, last = int(valid[k]), int(valid[k + ws - 1])
+            can_open = line_dispersion(x[start:last + 1], y[start:last + 1]) < px_threshold
+            if can_open and prev_fix_start is not None and (start - prev_break) < min_gap:
+                if line_dispersion(x[prev_fix_start:last + 1], y[prev_fix_start:last + 1]) >= px_threshold:
+                    can_open = False
+            if not can_open:
+                labels[start] = EventLabelEnum.SACCADE
+                k += 1
+                continue
+            end = k + ws
+            while end < m and line_dispersion(x[start:valid[end] + 1], y[start:valid[end] + 1]) < px_threshold:
+                end += 1
+            labels[start:int(valid[end - 1]) + 1] = EventLabelEnum.FIXATION
+            if end >= m:
+                return
+            prev_fix_start, prev_break = start, int(valid[end])
+            k = end
+        labels[valid[k:]] = EventLabelEnum.SACCADE
 
     @property
     def dispersion_threshold_deg(self) -> float:
@@ -628,6 +652,9 @@ class IDVTDetector(IDTDetector, IVTDetector):
         2.B. Identify saccade candidates as samples with angular velocity greater than the saccade threshold
     3. Samples with a finite velocity not above the saccade threshold that lie outside an I-DT fixation are
         classified as smooth pursuits.
+
+    As in I-DT, a window holds `window_size` valid samples and crosses non-blink NaN samples, and a blink ends the
+    window like a data edge.
 
     Note: this deliberately deviates from a definition of smooth pursuit as neither fixation nor saccade. Samples
     without a finite velocity (e.g., the first sample, or samples next to missing data) can be neither confirmed as slow

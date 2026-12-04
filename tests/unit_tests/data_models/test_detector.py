@@ -391,8 +391,8 @@ class TestIDTDetector(unittest.TestCase):
         with self.assertRaises(UnsupportedSamplingRateError):
             det.detect(t[:10], x[:10], y[:10], _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
 
-    def test_window_needs_window_size_finite_samples_and_short_tail_is_not_fixation(self):
-        """ A candidate window with fewer than `window_size` finite samples cannot open a fixation, however tight. """
+    def test_window_crosses_isolated_nan_samples_and_needs_window_size_valid_samples(self):
+        """ A window holds `window_size` valid samples and crosses isolated NaN; fewer valid samples cannot open one. """
         det = IDTDetector(
             missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7, window_duration=10.0,
         )
@@ -400,16 +400,68 @@ class TestIDTDetector(unittest.TestCase):
         n = 30
         t, y = np.arange(n) * _DT_MS, np.full(n, 500.0)
         x = np.full(n, 500.0)
-        x[::2] = np.nan  # every 5-sample window holds only 2-3 finite samples
+        x[::2] = np.nan
         labels = np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8)
         out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
-        self.assertNotIn(EventLabelEnum.FIXATION, out)
+        self.assertEqual(EventLabelEnum.UNDEFINED, out[0])
+        self.assertTrue(all(out[1:] == EventLabelEnum.FIXATION))
+
+        x_sparse = np.full(n, np.nan)
+        x_sparse[[3, 10, 17, 24]] = 500.0  # 4 valid samples, fewer than the 5-sample window
+        out_sparse = det._detect_impl(t, x_sparse, y, labels.copy(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertNotIn(EventLabelEnum.FIXATION, out_sparse)
 
         x_tail = np.full(n, 500.0)
         x_tail[27:] += _deg_to_px(10.0)  # a 3-sample tail, shorter than the 5-sample window
         out_tail = det._detect_impl(t, x_tail, y, labels.copy(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertTrue(all(out_tail[:27] == EventLabelEnum.FIXATION))
         self.assertTrue(all(out_tail[27:] == EventLabelEnum.SACCADE))
+
+    @staticmethod
+    def _shift_trial(shift_deg: float, saccade_samples: int):
+        """ 400 samples at 500 Hz with 0.3 px noise and a gaze shift of `shift_deg` at sample 150. """
+        n = 400
+        rng = np.random.default_rng(0)
+        x = np.full(n, 500.0) + rng.normal(0, 0.3, n)
+        y = np.full(n, 500.0) + rng.normal(0, 0.3, n)
+        jump = _deg_to_px(shift_deg)
+        end = 150 + saccade_samples
+        x[150:end] += np.linspace(0, jump, saccade_samples + 1)[1:]
+        x[end:] += jump
+        return np.arange(n) * _DT_MS, x, y
+
+    def test_single_sample_dropout_inside_fixation_does_not_lengthen_the_saccade(self):
+        """ Regression: a 1-sample dropout within a window of the next fixation turned valid samples into SACCADE. """
+        det = IDTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=1.0, window_duration=55.0,
+        )
+        t, x, y = self._shift_trial(8.0, 6)
+        reference, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        for nan_at in (160, 165, 175, 185):
+            with self.subTest(nan_at=nan_at):
+                x_nan = x.copy()
+                x_nan[nan_at] = np.nan
+                labels, _ = det.detect(t, x_nan, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+                self.assertEqual(EventLabelEnum.FIXATION, labels[nan_at])
+                self.assertEqual(_label_runs(reference), _label_runs(labels))
+
+    def test_gaze_shift_hidden_in_a_blink_ends_the_fixation_at_the_blink(self):
+        """ Regression: a window spanning a blink delayed the fixation end, so post-blink samples became SACCADE. """
+        t, x, y = self._shift_trial(0.0, 1)
+        x[200:] += _deg_to_px(3.0)
+        x[190:200] = np.nan
+        y[190:200] = np.nan
+        for cls in (IDTDetector, IDVTDetector):
+            with self.subTest(detector=cls.__name__):
+                det = cls(
+                    missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=1.0,
+                    window_duration=55.0,
+                )
+                labels, _ = det.detect(t, x, y, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+                self.assertEqual(
+                    [(EventLabelEnum.FIXATION, 190), (EventLabelEnum.BLINK, 10), (EventLabelEnum.FIXATION, 200)],
+                    _label_runs(labels),
+                )
 
 
 class TestIDVTDetector(unittest.TestCase):
