@@ -73,10 +73,11 @@ def _make_trial(
     return t, x, y
 
 
-def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0):
+def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0, pso_overshoot_deg: float = 0.0):
     """
     Seeded trial sampled at `sr` Hz: `num_saccades` minimum-jerk saccades (2-12 degrees, main-sequence durations)
-    separated by 150-400 ms fixations, with 0.02 deg RMS gaze noise.
+    separated by 150-400 ms fixations, with 0.02 deg RMS gaze noise. A positive `pso_overshoot_deg` adds a 20 ms
+    glissade (overshoot and return) after each saccade, which gives NHDetector a PSO.
     """
     rng = np.random.default_rng(seed)
     dt = 1000.0 / sr
@@ -88,6 +89,9 @@ def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0):
         tau = np.arange(1, n_samples + 1) / n_samples
         xs += list(current + amplitude * (10 * tau ** 3 - 15 * tau ** 4 + 6 * tau ** 5))
         current += amplitude
+        if pso_overshoot_deg > 0:
+            k = np.arange(1, int(round(20 / dt)) + 1)
+            xs += list(current + pso_overshoot_deg * np.sin(np.pi * k / len(k)))
     xs += [current] * int(300 / dt)
     x = 500.0 + _deg_to_px(1.0) * np.array(xs)
     x, y = _add_gaze_noise(x, np.full(len(x), 500.0), seed)
@@ -1216,7 +1220,6 @@ class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
                     cls(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, **{kw: -5.0})
 
     def test_interior_transitions_across_detectors_have_no_spurious_undefined_gaps(self):
-        t, x, y = _make_trial_at_rate(500.0, num_saccades=4, seed=11)
         detectors = [
             IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
             IVVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
@@ -1226,26 +1229,40 @@ class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
             NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
             REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, show_warnings=False),
         ]
-        for det in detectors:
-            with self.subTest(detector=det.name):
-                det._sr = 500.0
-                raw = det._detect_impl(
-                    t, x.copy(), y.copy(),
-                    np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8),
-                    _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM,
-                )
-                runs = _label_runs(raw)
-                interior = runs[1:-1] if len(runs) > 2 else []
-                for idx_r, (lbl, cnt) in enumerate(interior, start=1):
-                    if lbl == EventLabelEnum.UNDEFINED:
-                        left_lbl, right_lbl = runs[idx_r - 1][0], runs[idx_r + 1][0]
-                        self.assertNotEqual(
-                            (left_lbl, right_lbl),
-                            (EventLabelEnum.SACCADE, EventLabelEnum.PSO),
-                            f"{det.name} left a {cnt}-sample SACCADE-to-PSO gap",
-                        )
-                        if not isinstance(det, REMoDNaVDetector):
-                            self.fail(f"{det.name}._detect_impl left an interior {cnt}-sample UNDEFINED gap")
+        # the glissade trial gives NH PSOs, so its saccade-to-PSO adjacency is actually checked
+        trials = {
+            "no_pso": _make_trial_at_rate(500.0, num_saccades=4, seed=11),
+            "glissades": _make_trial_at_rate(500.0, num_saccades=4, seed=11, pso_overshoot_deg=0.8),
+        }
+        for trial_name, (t, x, y) in trials.items():
+            for det in detectors:
+                with self.subTest(trial=trial_name, detector=det.name):
+                    det._sr = 500.0
+                    raw = det._detect_impl(
+                        t, x.copy(), y.copy(),
+                        np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8),
+                        _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM,
+                    )
+                    runs = _label_runs(raw)
+                    if trial_name == "glissades" and isinstance(det, NHDetector):
+                        self.assertIn(EventLabelEnum.PSO, raw)
+                    for idx_r, (lbl, cnt) in enumerate(runs):
+                        if lbl == EventLabelEnum.PSO and idx_r > 0:
+                            self.assertEqual(
+                                EventLabelEnum.SACCADE, runs[idx_r - 1][0],
+                                f"{det.name}: a PSO must directly follow a saccade, not {runs[idx_r - 1][0]!r}",
+                            )
+                    interior = runs[1:-1] if len(runs) > 2 else []
+                    for idx_r, (lbl, cnt) in enumerate(interior, start=1):
+                        if lbl == EventLabelEnum.UNDEFINED:
+                            left_lbl, right_lbl = runs[idx_r - 1][0], runs[idx_r + 1][0]
+                            self.assertNotEqual(
+                                (left_lbl, right_lbl),
+                                (EventLabelEnum.SACCADE, EventLabelEnum.PSO),
+                                f"{det.name} left a {cnt}-sample SACCADE-to-PSO gap",
+                            )
+                            if not isinstance(det, REMoDNaVDetector):
+                                self.fail(f"{det.name}._detect_impl left an interior {cnt}-sample UNDEFINED gap")
 
 
 if __name__ == "__main__":
