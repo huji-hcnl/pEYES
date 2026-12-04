@@ -199,6 +199,15 @@ class TestBaseDetectorPipeline(unittest.TestCase):
         labels_exact, _ = det_exact.detect(t_s, x_s, y_s, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertEqual(3, sum(1 for l in labels_exact if l == EventLabelEnum.SACCADE))
 
+        # An exact-minimum saccade between two fixations keeps its own run: chunks are reset first, then only
+        # same-label chunks separated by fewer than min_event_samples are merged (merging first would absorb it)
+        t_m, x_m, y_m = _make_trial(fixation_samples=30, saccade_amplitude_deg=10.0, num_saccades=1, saccade_samples=2)
+        det_min = IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        labels_min, _ = det_min.detect(t_m, x_m, y_m, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(2, det_min.min_event_samples)
+        self.assertEqual([EventLabelEnum.FIXATION, EventLabelEnum.SACCADE, EventLabelEnum.FIXATION],
+                         [label for label, _ in _label_runs(labels_min) if label != EventLabelEnum.UNDEFINED])
+
 
 class TestIVTDetector(unittest.TestCase):
 
