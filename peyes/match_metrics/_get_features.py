@@ -16,9 +16,10 @@ def get_features(
     :param features: the features to calculate the difference of. Supported features are:
         - 'onset': the difference in start time of the events, as prediction - ground_truth (ms)
         - 'offset': the difference in end time of the events, as prediction - ground_truth (ms)
-        - 'duration': the difference in duration of the events (ms)
-        - 'amplitude': the difference in amplitude of the events (deg)
-        - 'azimuth': the wrapped angular difference in azimuth of the events in (-180, 180] (deg)
+        - 'duration': the difference in duration of the events, as prediction - ground_truth (ms)
+        - 'amplitude': the difference in amplitude of the events, as prediction - ground_truth (deg)
+        - 'azimuth': the angular difference in azimuth of the events, as prediction - ground_truth, wrapped into
+            (-180, 180] (deg)
         - 'center_pixel_distance': the distance between the center pixels of the events (px)
         - 'time_overlap': the overlap in time between the events, as a fraction of the ground-truth event's duration
         - 'time_iou': the intersection over union in time between the events
@@ -51,9 +52,9 @@ def _get_features_impl(matches: OneToOneEventMatchesType, feature: str,) -> np.n
     if feature_name == "offset":
         return np.array([pred.end_time - gt.end_time for gt, pred in matches.items()])
     if feature_name == cnst.DURATION_STR:
-        return np.array([gt.duration - pred.duration for gt, pred in matches.items()])
+        return np.array([pred.duration - gt.duration for gt, pred in matches.items()])
     if feature_name == cnst.AMPLITUDE_STR:
-        return np.array([gt.amplitude - pred.amplitude for gt, pred in matches.items()])
+        return np.array([pred.amplitude - gt.amplitude for gt, pred in matches.items()])
     if feature_name == cnst.AZIMUTH_STR:
         return np.array([_wrap_angle_deg(pred.azimuth - gt.azimuth) for gt, pred in matches.items()])
     if feature_name == "center_pixel_distance":

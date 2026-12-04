@@ -73,10 +73,11 @@ def _make_trial(
     return t, x, y
 
 
-def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0):
+def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0, pso_overshoot_deg: float = 0.0):
     """
     Seeded trial sampled at `sr` Hz: `num_saccades` minimum-jerk saccades (2-12 degrees, main-sequence durations)
-    separated by 150-400 ms fixations, with 0.02 deg RMS gaze noise.
+    separated by 150-400 ms fixations, with 0.02 deg RMS gaze noise. A positive `pso_overshoot_deg` adds a 20 ms
+    glissade (overshoot and return) after each saccade, which gives NHDetector a PSO.
     """
     rng = np.random.default_rng(seed)
     dt = 1000.0 / sr
@@ -88,6 +89,9 @@ def _make_trial_at_rate(sr: float, num_saccades: int = 20, seed: int = 0):
         tau = np.arange(1, n_samples + 1) / n_samples
         xs += list(current + amplitude * (10 * tau ** 3 - 15 * tau ** 4 + 6 * tau ** 5))
         current += amplitude
+        if pso_overshoot_deg > 0:
+            k = np.arange(1, int(round(20 / dt)) + 1)
+            xs += list(current + pso_overshoot_deg * np.sin(np.pi * k / len(k)))
     xs += [current] * int(300 / dt)
     x = 500.0 + _deg_to_px(1.0) * np.array(xs)
     x, y = _add_gaze_noise(x, np.full(len(x), 500.0), seed)
@@ -198,6 +202,15 @@ class TestBaseDetectorPipeline(unittest.TestCase):
         det_exact = IVTDetector(missing_value=np.nan, min_event_duration=6, pad_blinks_ms=0)
         labels_exact, _ = det_exact.detect(t_s, x_s, y_s, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
         self.assertEqual(3, sum(1 for l in labels_exact if l == EventLabelEnum.SACCADE))
+
+        # An exact-minimum saccade between two fixations keeps its own run: chunks are reset first, then only
+        # same-label chunks separated by fewer than min_event_samples are merged (merging first would absorb it)
+        t_m, x_m, y_m = _make_trial(fixation_samples=30, saccade_amplitude_deg=10.0, num_saccades=1, saccade_samples=2)
+        det_min = IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        labels_min, _ = det_min.detect(t_m, x_m, y_m, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertEqual(2, det_min.min_event_samples)
+        self.assertEqual([EventLabelEnum.FIXATION, EventLabelEnum.SACCADE, EventLabelEnum.FIXATION],
+                         [label for label, _ in _label_runs(labels_min) if label != EventLabelEnum.UNDEFINED])
 
 
 class TestIVTDetector(unittest.TestCase):
@@ -362,7 +375,7 @@ class TestIDTDetector(unittest.TestCase):
         self.assertTrue(all(out[:10] == EventLabelEnum.FIXATION))
         self.assertTrue(all(out[10:] == EventLabelEnum.SACCADE))
 
-    def test_distinct_fixations_do_not_coalesce_and_short_tail_or_nan_window_rejected(self):
+    def test_distinct_fixations_do_not_coalesce_and_invalid_inputs_rejected(self):
         det = IDTDetector(
             missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
             dispersion_threshold=2.7, window_duration=55.0,
@@ -377,6 +390,26 @@ class TestIDTDetector(unittest.TestCase):
             IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=-10.0)
         with self.assertRaises(UnsupportedSamplingRateError):
             det.detect(t[:10], x[:10], y[:10], _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+
+    def test_window_needs_window_size_finite_samples_and_short_tail_is_not_fixation(self):
+        """ A candidate window with fewer than `window_size` finite samples cannot open a fixation, however tight. """
+        det = IDTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7, window_duration=10.0,
+        )
+        det._sr = _SAMPLING_RATE_HZ
+        n = 30
+        t, y = np.arange(n) * _DT_MS, np.full(n, 500.0)
+        x = np.full(n, 500.0)
+        x[::2] = np.nan  # every 5-sample window holds only 2-3 finite samples
+        labels = np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertNotIn(EventLabelEnum.FIXATION, out)
+
+        x_tail = np.full(n, 500.0)
+        x_tail[27:] += _deg_to_px(10.0)  # a 3-sample tail, shorter than the 5-sample window
+        out_tail = det._detect_impl(t, x_tail, y, labels.copy(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(out_tail[:27] == EventLabelEnum.FIXATION))
+        self.assertTrue(all(out_tail[27:] == EventLabelEnum.SACCADE))
 
 
 class TestIDVTDetector(unittest.TestCase):
@@ -673,6 +706,23 @@ class TestNHDetectorBlinksPsoAndBoundaries(unittest.TestCase):
         """ Guards D-8: a genuine local minimum is still returned. """
         arr = np.array([10.0, 8.0, 3.0, 7.0, 9.0, 11.0, 13.0, 15.0])
         self.assertEqual(2, NHDetector._find_local_minimum_index(arr, idx=6, min_thresh=np.inf, move_back=True))
+
+    def test_local_minimum_requires_strictly_smaller_neighbours(self):
+        """ A flat plateau is not a local minimum: the search goes on to the strict minimum, or to the edge (None). """
+        forward = np.array([9.0, 6.0, 4.0, 4.0, 4.0, 2.0, 5.0, 8.0])
+        self.assertEqual(5, NHDetector._find_local_minimum_index(forward, idx=1, min_thresh=np.inf, move_back=False))
+        backward = np.array([8.0, 5.0, 2.0, 4.0, 4.0, 4.0, 6.0, 9.0])
+        self.assertEqual(2, NHDetector._find_local_minimum_index(backward, idx=6, min_thresh=np.inf, move_back=True))
+        only_plateau = np.array([9.0, 4.0, 4.0, 4.0, 4.0])
+        self.assertIsNone(NHDetector._find_local_minimum_index(only_plateau, idx=1, min_thresh=np.inf))
+
+    def test_saccade_offset_skips_a_velocity_plateau_to_the_strict_minimum(self):
+        """ The offset search crosses the 3-sample plateau (below OfT) and ends at the strict minimum after it. """
+        v = np.full(40, 10.0)
+        v[10:13] = 300.0
+        v[13], v[14:17], v[17], v[18:] = 100.0, 30.0, 15.0, 40.0
+        info = self._nh()._extract_saccade_info(v, pt=250.0, ont=50.0)
+        self.assertEqual(17, info[0][2])
 
     @classmethod
     def _saccade_mask(cls, v: np.ndarray) -> np.ndarray:
@@ -1187,7 +1237,6 @@ class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
                     cls(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, **{kw: -5.0})
 
     def test_interior_transitions_across_detectors_have_no_spurious_undefined_gaps(self):
-        t, x, y = _make_trial_at_rate(500.0, num_saccades=4, seed=11)
         detectors = [
             IVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
             IVVTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
@@ -1197,26 +1246,40 @@ class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
             NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0),
             REMoDNaVDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, show_warnings=False),
         ]
-        for det in detectors:
-            with self.subTest(detector=det.name):
-                det._sr = 500.0
-                raw = det._detect_impl(
-                    t, x.copy(), y.copy(),
-                    np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8),
-                    _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM,
-                )
-                runs = _label_runs(raw)
-                interior = runs[1:-1] if len(runs) > 2 else []
-                for idx_r, (lbl, cnt) in enumerate(interior, start=1):
-                    if lbl == EventLabelEnum.UNDEFINED:
-                        left_lbl, right_lbl = runs[idx_r - 1][0], runs[idx_r + 1][0]
-                        self.assertNotEqual(
-                            (left_lbl, right_lbl),
-                            (EventLabelEnum.SACCADE, EventLabelEnum.PSO),
-                            f"{det.name} left a {cnt}-sample SACCADE-to-PSO gap",
-                        )
-                        if not isinstance(det, REMoDNaVDetector):
-                            self.fail(f"{det.name}._detect_impl left an interior {cnt}-sample UNDEFINED gap")
+        # the glissade trial gives NH PSOs, so its saccade-to-PSO adjacency is actually checked
+        trials = {
+            "no_pso": _make_trial_at_rate(500.0, num_saccades=4, seed=11),
+            "glissades": _make_trial_at_rate(500.0, num_saccades=4, seed=11, pso_overshoot_deg=0.8),
+        }
+        for trial_name, (t, x, y) in trials.items():
+            for det in detectors:
+                with self.subTest(trial=trial_name, detector=det.name):
+                    det._sr = 500.0
+                    raw = det._detect_impl(
+                        t, x.copy(), y.copy(),
+                        np.full(len(t), EventLabelEnum.UNDEFINED, dtype=np.int8),
+                        _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM,
+                    )
+                    runs = _label_runs(raw)
+                    if trial_name == "glissades" and isinstance(det, NHDetector):
+                        self.assertIn(EventLabelEnum.PSO, raw)
+                    for idx_r, (lbl, _) in enumerate(runs):
+                        if lbl == EventLabelEnum.PSO and idx_r > 0:
+                            self.assertEqual(
+                                EventLabelEnum.SACCADE, runs[idx_r - 1][0],
+                                f"{det.name}: a PSO must directly follow a saccade, not {runs[idx_r - 1][0]!r}",
+                            )
+                    interior = runs[1:-1] if len(runs) > 2 else []
+                    for idx_r, (lbl, cnt) in enumerate(interior, start=1):
+                        if lbl == EventLabelEnum.UNDEFINED:
+                            left_lbl, right_lbl = runs[idx_r - 1][0], runs[idx_r + 1][0]
+                            self.assertNotEqual(
+                                (left_lbl, right_lbl),
+                                (EventLabelEnum.SACCADE, EventLabelEnum.PSO),
+                                f"{det.name} left a {cnt}-sample SACCADE-to-PSO gap",
+                            )
+                            if not isinstance(det, REMoDNaVDetector):
+                                self.fail(f"{det.name}._detect_impl left an interior {cnt}-sample UNDEFINED gap")
 
 
 if __name__ == "__main__":

@@ -36,8 +36,17 @@ dependencies = [
     # Verified directly on Linux CI (get_chrome_sync() 2.77s, write_image() 1.74s, no hang/error).
     "kaleido>=1.0,<2",
 ]
+# No license classifier: PEP 639 `license` above replaces it.
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 
 [project.optional-dependencies]

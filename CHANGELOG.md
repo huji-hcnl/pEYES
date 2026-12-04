@@ -30,8 +30,9 @@ review the breaking changes before upgrading.
 | `IDTDetector` & `IDVTDetector`: blinks, finite windows, and consecutive-window coalescence | window loop overwrote blink samples, evaluated `< window_size` trailing or `NaN`-diluted windows (0 dispersion on 1 valid sample), and coalesced consecutive fixation windows directly across intervening saccades (`67%` of Lund2013 fixations exceeded `2.7` deg) | blink samples retain `BLINK`; candidate windows require at least `window_size` finite samples; consecutive fixation windows are not merged across transitions when their combined dispersion reaches `dispersion_threshold` |
 | `BaseDetector.detect()`: chunk post-processing and finite `missing_value` masks | ran `merge_chunks(..., <= min_event_samples)` before `reset_short_chunks` (merging `UNDEFINED` runs and 2-sample gaps at `min_event_samples=2`), and left `< min_event_samples` runs of finite `missing_value` (e.g., `(0, 0)`) unmasked in `x, y` | masks all raw `missing_value` samples to `NaN` before detection, resets chunks `< min_event_samples` to `UNDEFINED` first, and then merges same-label chunks separated by `< min_event_samples` (skipping `UNDEFINED`) |
 | `EventMatcher` (`iou`, `max_overlap`, `first_overlap`, `last_overlap`, `generic_matching`) and `peyes.match()` | default `min_iou=0` and `min_overlap=0` used `>= 0`, matching completely disjoint (`0.0`-overlap) events; unknown `match_by` names or unknown keyword arguments were silently accepted | default `0` overlap/IoU thresholds require strictly positive overlap (`> 0`); unknown `match_by` values or unconsumed keyword arguments raise `ValueError` |
-| `match_metrics.onset_difference` and `match_metrics.offset_difference` | computed `gt - pred` (opposite sign to `alignment_metrics`) | compute `pred - gt` (positive = delayed prediction), matching `alignment_metrics` across the package |
-| `match_metrics` and `alignment_metrics`: `f1`, `pair_boolean_arrays`, `azimuth_difference`, and `d_prime` | `f1` returned `NaN` when `TP == 0` with `P + PP > 0`; `pair_boolean_arrays` broke equidistant ties in opposite temporal directions; `azimuth_difference` did not wrap across `+-180` deg; `_dprime_rates` returned finite `d'` when `FP > N` | `f1` returns `0.0` when `TP == 0` and `P + PP > 0` (matching `sample_metrics.f1_score`); `pair_boolean_arrays` breaks equidistant ties symmetrically; `azimuth_difference` wraps into `(-180, 180]` deg; `_dprime_rates` validates `correction` upfront and returns `(NaN, NaN)` when `FP > N` |
+| `match_metrics.onset_difference`, `offset_difference`, `duration_difference`, `amplitude_difference`, and `azimuth_difference` | computed `gt - pred` (opposite sign to `alignment_metrics`) | compute `pred - gt` (positive = prediction later, longer, or larger), matching `alignment_metrics` across the package |
+| `match_metrics` and `alignment_metrics`: `f1`, `pair_boolean_arrays`, `azimuth_difference`, and `d_prime` | `f1` returned `NaN` when `TP == 0` with `P + PP > 0`; `pair_boolean_arrays` broke equidistant ties in opposite temporal directions; `azimuth_difference` did not wrap across `+-180` deg; `_dprime_rates` returned finite `d'` when `FP > N` | `f1` returns `0.0` when `TP == 0` and `P + PP > 0` (matching `sample_metrics.f1_score`); `pair_boolean_arrays` breaks equidistant ties the same way in both directions (toward the later `arr2` index); `azimuth_difference` wraps into `(-180, 180]` deg; `_dprime_rates` validates `correction` upfront and returns `(NaN, NaN)` when `FP > N` |
+| Input validation | these invalid inputs were accepted silently, or failed with an unrelated error: `IVVTDetector` with `smooth_pursuit_velocity_threshold >= saccade_velocity_threshold`; `IDTDetector` with a non-positive or non-finite `window_duration`, or a non-finite `dispersion_threshold`; `NHDetector` (`min_saccade_duration`, `min_fixation_duration`, `max_pso_duration`) and `REMoDNaVDetector` (its five duration parameters) with a negative or `NaN` duration; `parse_data` with a `status` column holding values other than `0`/`1`, or `NaN` (`KeyError`/`TypeError`); `BaseEvent` built with an empty `t`; `BaseEvent` with an infinite `viewer_distance` or `pixel_size`; `set_viewer_distance` and `set_screen_monitor` with infinite or `NaN` values; `set_event_configurations` with infinite or `NaN` durations, `min_duration > max_duration`, `min_velocity > max_velocity`, or `min_acceleration > max_acceleration` | each raises `ValueError` at construction or call time |
 
 Closes the `0.2.0` known issue on angular velocity saturation and makes the default `max_velocity` / `max_acceleration`
 outlier bounds added in `0.2.0` reachable.
@@ -40,6 +41,8 @@ outlier bounds added in `0.2.0` reachable.
 
 - `LICENSE` (MIT, for `peyes/`, `tests/`, and `docs/`), `analysis/LICENSE` (CC BY 4.0, for the article's scripts and
   notebooks), and PEP 639 `license = "MIT"` + `license-files = ["LICENSE"]` metadata in `pyproject.toml`.
+- PyPI classifiers in `pyproject.toml`: development status (production/stable), intended audience (science/research),
+  topic (scientific/engineering), OS independence, and Python `3.12`, `3.13`, and `3.14`.
 - `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError` (both `ValueError` subclasses): raised by
   `detect()` when configured durations yield an unusable sample count at the recording's sampling rate (`NHDetector`,
   `REMoDNaVDetector`, and `IDTDetector`/`IDVTDetector` when `window_duration < 2` samples or `window_size > len(t)`,
@@ -58,8 +61,8 @@ outlier bounds added in `0.2.0` reachable.
 - Expanded `.github/workflows/ci.yml`: added nightly and manual (`workflow_dispatch`) triggers, `permissions:
   contents: read`, `"docs/User Guide"` lint checks, a Windows (`windows-latest`, Python `3.12`) test cell, `pip check`
   on floor-pinned and latest dependencies, report-only coverage summaries, and a `package` job running `python -m build`,
-  `twine check --strict`, pure-MIT `sdist` verification, and the `390` unit tests against the built wheel.
-- 186 new tests (212 to 398: `390` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
+  `twine check --strict`, pure-MIT `sdist` verification, and the `393` unit tests against the built wheel.
+- 189 new tests (212 to 401: `393` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
   checked-in Lund2013 regression slice with a 100% synthetic 3-trial dependency-drift fixture (`synthetic_slice.pkl`)
   covering all 7 detectors, event kinematics, matched features, and all 7 event-level SDT metrics.
 
@@ -87,6 +90,8 @@ outlier bounds added in `0.2.0` reachable.
   `missing_data_value` is finite; `create_events` handles empty inputs; `calculate_accelerations` returns length-1
   `[NaN]` on 1-sample inputs; and `BaseEvent` canonicalizes `-0.0` and `NaN` in `__eq__` / `__hash__`, defines
   zero-duration overlap at identical timestamps, and silences all-`NaN` dispersion warnings on blinks.
+- `peyes.match()` and `peyes.match_multiple()` parse each `ignore_events` entry as a label, so string labels (e.g.,
+  `{"blink"}`) now exclude those events instead of being silently ignored, and unknown label names raise `KeyError`.
 - `sample_metrics.calculate` accepts documented `"d'"`, `transition_matrix(..., normalize_rows=True)` yields `NaN` on
   absent-label rows, and `event_metrics` returns `dtype=object` arrays for `"outlier_reasons"`.
 - `GazeComDatasetLoader.load_zipfile` uses `os.path` on extracted local filesystem paths, and `BaseDatasetLoader`
@@ -100,8 +105,9 @@ outlier bounds added in `0.2.0` reachable.
   `TrialEdgeNaNError` naming the cause and workaround (trim missing samples from the first/last filter window, accounting
   for `remodnav`'s blink dilation), while propagating unrelated `ValueError`s unchanged.
 - `analysis/` no longer mutates `peyes`'s global `EVENT_MAPPING` on import or `_SDT_METRICS` in place, and
-  `analysis/statistics/_helpers.py::friedman_nemenyi` now calls block-aware `scikit_posthocs.posthoc_nemenyi_friedman`
-  while excluding human annotators from detector comparisons.
+  `analysis/statistics/_helpers.py::friedman_nemenyi` now calls block-aware `scikit_posthocs.posthoc_nemenyi_friedman`.
+  Every statistical helper (`mann_whitney`, `wilcoxon`, `kruskal_wallis_dunns`, `friedman_nemenyi`, and
+  `matched_features.wilcoxon_signed_rank`) now excludes human annotators from detector comparisons.
 - Corrected docstrings of `BaseEvent.time_overlap`, `BaseEvent.center_distance`, `match_metrics.time_overlap`,
   `match_metrics.center_pixel_distance`, `sample_metrics.complement_nld`, `peyes.datasets`, `create_detector`,
   `NHDetector`, and `REMoDNaVDetector`.

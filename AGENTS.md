@@ -24,7 +24,7 @@ truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.
   `parity/v1_0_baseline_{lund2013,hfc}.pkl` plus `parity_v1_0_vs_v0_1_{lund2013,hfc}.json`).
 - **Value-change guard:** Any change to `peyes/` or `analysis/` that could affect computed values must be verified
   against `docs/v1_audit/data/` (`v1_release` bundles and `v1_0_baseline_{lund2013,hfc}.pkl` parity baselines), not just
-  the `398`-test suite (`390` synthetic unit tests in `tests/unit_tests/` plus `8` in `tests/regression_tests/`, whose
+  the `401`-test suite (`393` synthetic unit tests in `tests/unit_tests/` plus `8` in `tests/regression_tests/`, whose
   `synthetic_slice.pkl` covers only a 3-trial synthetic dependency-drift slice). Unmigrated Phase E parity scripts
   (`port_parity/{dump,compare,compare_cache}.py`) remain in git history at `d18c2ae:analysis/_phase_e/`.
 
@@ -46,8 +46,8 @@ truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.
   `workflow_dispatch`:
   1. `lint`: `ruff check peyes tests "docs/User Guide"` (Python 3.12).
   2. `package`: `python -m build`, `twine check --strict`, pure-MIT `sdist` check (verifying `analysis/` and
-     `tests/regression_tests/` are excluded), and the `390` `tests/unit_tests/` against the built wheel.
-  3. `test`: full `398`-test suite + `pip check` + report-only coverage (`coverage.xml`, no threshold) + Kaleido smoke
+     `tests/regression_tests/` are excluded), and the `393` `tests/unit_tests/` against the built wheel.
+  3. `test`: full `401`-test suite + `pip check` + report-only coverage (`coverage.xml`, no threshold) + Kaleido smoke
      test on `ubuntu-latest` Python 3.12 (floor-pinned deps), `ubuntu-latest` Python 3.14 (latest deps), and
      `windows-latest` Python 3.12 (latest deps).
 - `tests/regression_tests/` guards against dependency-version drift (`8` tests across `test_dependency_drift.py` and
@@ -101,7 +101,7 @@ or matches.
 - `peyes/visualize/`: Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
   scarfplots, video export), exposed as both `peyes.visualize` and `peyes.visualization`.
 - `analysis/`, `tests/regression_tests/`, `docs/User Guide/`, and git-ignored `docs/v1_audit/` are excluded from both
-  the wheel and the pure-MIT `sdist` (which ships `peyes/` and the `390` unit tests in `tests/unit_tests/`): `analysis/`
+  the wheel and the pure-MIT `sdist` (which ships `peyes/` and the `393` unit tests in `tests/unit_tests/`): `analysis/`
   holds the CC BY 4.0 scripts and notebooks behind the article (`_article_results`, by dataset/experiment),
   `tests/regression_tests/` exercises `analysis.process` on `synthetic_slice.pkl`, `docs/User Guide/` holds end-user
   tutorial notebooks, and `docs/v1_audit/` (in the main checkout) holds the v1.0 vs. article HTML reports and their
