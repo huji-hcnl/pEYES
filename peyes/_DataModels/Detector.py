@@ -258,6 +258,19 @@ class BaseDetector(ABC):
         """
         return round(duration * sr / cnst.MILLISECONDS_PER_SECOND)
 
+    @staticmethod
+    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
+        """
+        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
+        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
+        blinks do not bound the range.
+        """
+        if is_blink is None:
+            return 0, n
+        blinks = np.flatnonzero(is_blink)
+        before, after = blinks[blinks < idx], blinks[blinks >= idx]
+        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
+
     def __str__(self):
         return self.name
 
@@ -465,6 +478,9 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
         single sample. Otherwise, label the current sample as saccade and start a new window in the next sample
     4. Repeat until the end of the gaze data
 
+    A window holds `window_size` valid samples and crosses the non-blink NaN samples between them. A blink ends
+    the window like a data edge, and each blink-free segment is processed as a separate trial.
+
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
     :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
@@ -528,41 +544,62 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
         px_threshold = self._get_global_threshold(
             self.dispersion_threshold_deg, "px", viewer_distance_cm, pixel_size_cm
         )
-        start_idx, end_idx = 0, ws
-        is_fixation = False
-        prev_fix_start: Optional[int] = None
-        prev_fix_end: Optional[int] = None
-        while end_idx <= len(t):
-            finite_count = int(np.sum(is_valid_xy[start_idx:end_idx]))
-            dispersion = line_dispersion(x[start_idx:end_idx], y[start_idx:end_idx]) if finite_count >= ws else np.inf
-            can_open_fixation = dispersion < px_threshold
-            if can_open_fixation and not is_fixation and prev_fix_start is not None:
-                if (start_idx - prev_fix_end) < min_gap:
-                    if line_dispersion(x[prev_fix_start:end_idx], y[prev_fix_start:end_idx]) >= px_threshold:
-                        can_open_fixation = False
-            if can_open_fixation:
-                is_fixation = True
-                labels[start_idx:end_idx] = EventLabelEnum.FIXATION
-                end_idx += 1
-            elif is_fixation:
-                prev_fix_start = start_idx
-                prev_fix_end = end_idx - 1
-                start_idx = end_idx - 1
-                end_idx = start_idx + ws
-                is_fixation = False
-            else:
-                labels[start_idx] = EventLabelEnum.SACCADE if is_valid_xy[start_idx] else EventLabelEnum.UNDEFINED
-                start_idx += 1
-                end_idx = start_idx + ws
-        if not is_fixation and start_idx < len(t):
-            tail_valid = is_valid_xy[start_idx:len(t)]
-            labels[start_idx:len(t)] = np.where(tail_valid, EventLabelEnum.SACCADE, EventLabelEnum.UNDEFINED)
+        n = len(t)
+        seg_start = 0
+        while seg_start < n:
+            if is_blink[seg_start]:
+                seg_start += 1
+                continue
+            _, seg_end = self._blink_bounds(is_blink, seg_start, n)
+            self._label_segment(x, y, is_valid_xy, labels, seg_start, seg_end, ws, min_gap, px_threshold)
+            seg_start = seg_end
         labels[is_blink] = EventLabelEnum.BLINK
         self._metadata.update({
             f"{self.__DISPERSION_THRESHOLD_STR}_deg": self.dispersion_threshold_deg,
             f"{self.__DISPERSION_THRESHOLD_STR}_px": px_threshold,
         })
         return labels
+
+    @staticmethod
+    def _label_segment(
+            x: np.ndarray,
+            y: np.ndarray,
+            is_valid_xy: np.ndarray,
+            labels: np.ndarray,
+            seg_start: int,
+            seg_end: int,
+            ws: int,
+            min_gap: int,
+            px_threshold: float,
+    ) -> None:
+        """
+        Labels, in place, one blink-free segment `[seg_start, seg_end)` as if it were a whole trial. Windows hold `ws`
+        valid samples and cross the NaN samples between them. A fixation spans its first to last valid sample.
+        """
+        valid = seg_start + np.flatnonzero(is_valid_xy[seg_start:seg_end])
+        m = len(valid)
+        prev_fix_start: Optional[int] = None
+        prev_break: Optional[int] = None
+        k = 0
+        while k + ws <= m:
+            start, last = int(valid[k]), int(valid[k + ws - 1])
+            can_open = line_dispersion(x[start:last + 1], y[start:last + 1]) < px_threshold
+            if can_open and prev_fix_start is not None and (start - prev_break) < min_gap:
+                if line_dispersion(x[prev_fix_start:last + 1], y[prev_fix_start:last + 1]) >= px_threshold:
+                    can_open = False
+            if not can_open:
+                labels[start] = EventLabelEnum.SACCADE
+                k += 1
+                continue
+            end = k + ws
+            while end < m and line_dispersion(x[start:valid[end] + 1], y[start:valid[end] + 1]) < px_threshold:
+                end += 1
+            labels[start:int(valid[end - 1]) + 1] = EventLabelEnum.FIXATION
+            if end >= m:
+                return
+            prev_fix_start, prev_break = start, int(valid[end])
+            k = end
+        labels[valid[k:]] = EventLabelEnum.SACCADE
 
     @property
     def dispersion_threshold_deg(self) -> float:
@@ -616,6 +653,9 @@ class IDVTDetector(IDTDetector, IVTDetector):
     3. Samples with a finite velocity not above the saccade threshold that lie outside an I-DT fixation are
         classified as smooth pursuits.
 
+    As in I-DT, a window holds `window_size` valid samples and crosses non-blink NaN samples, and a blink ends the
+    window like a data edge.
+
     Note: this deliberately deviates from a definition of smooth pursuit as neither fixation nor saccade. Samples
     without a finite velocity (e.g., the first sample, or samples next to missing data) can be neither confirmed as slow
     nor as fast, so under that definition they would be labelled as smooth pursuit. Missing data must not become a real
@@ -660,13 +700,15 @@ class IDVTDetector(IDTDetector, IVTDetector):
         # saccade_velocity_threshold was passed here until it got overwritten below - fragile, and needed
         # duplicated validation to paper over it. Setting every attribute directly removes that dependency.
         BaseDetector.__init__(self, missing_value, min_event_duration, pad_blinks_ms, name)
-        if dispersion_threshold <= 0:
-            raise ValueError("Dispersion threshold must be positive")
+        if not np.isfinite(dispersion_threshold) or dispersion_threshold <= 0:
+            raise ValueError("Dispersion threshold must be a positive finite number")
         self._dispersion_threshold = dispersion_threshold
         # D-13-style live resolution (was bound to IDTDetector._DEFAULT_WINDOW_DURATION, frozen at
         # class-definition time; now reads the same live config IDTDetector itself resolves to).
         if window_duration is None:
             window_duration = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.MIN_DURATION_STR]
+        if not np.isfinite(window_duration) or window_duration <= 0:
+            raise ValueError("Window duration must be a positive finite number")
         self._window_duration = window_duration
         if saccade_velocity_threshold <= 0:
             raise ValueError("Saccade velocity threshold must be positive")
@@ -1426,19 +1468,6 @@ class NHDetector(BaseDetector):
         is_pso = labels == EventLabelEnum.PSO
         labels[~(is_noise | is_saccade | is_pso | is_blinks | is_nan_velocity)] = EventLabelEnum.FIXATION
         return labels
-
-    @staticmethod
-    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
-        """
-        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
-        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
-        blinks do not bound the range.
-        """
-        if is_blink is None:
-            return 0, n
-        blinks = np.flatnonzero(is_blink)
-        before, after = blinks[blinks < idx], blinks[blinks >= idx]
-        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
 
     @staticmethod
     def _find_local_minimum_index(
