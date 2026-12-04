@@ -32,21 +32,24 @@ class TestPairwiseDifferences(unittest.TestCase):
         self.assertEqual(1, len(self.matches))
 
     def test_timing_differences_are_prediction_minus_gt(self):
-        """ duration is 10 - 12 = -2 ms, and onset/offset lags (pred - gt) are 2 - 0 = 2 and 14 - 10 = 4. """
-        np.testing.assert_allclose([-2.0], MM.duration_difference(self.matches))
+        """ duration is 12 - 10 = +2 ms, and onset/offset lags (pred - gt) are 2 - 0 = 2 and 14 - 10 = 4. """
+        np.testing.assert_allclose([2.0], MM.duration_difference(self.matches))
         np.testing.assert_allclose([2.0], MM.onset_difference(self.matches))
         np.testing.assert_allclose([4.0], MM.offset_difference(self.matches))
 
     def test_amplitude_difference(self):
-        """ 100 px (2.6447 deg) minus 50 px (1.3225 deg) is 1.3222 deg. """
-        np.testing.assert_allclose([1.3222], MM.amplitude_difference(self.matches), atol=1e-4)
+        """ Prediction 50 px (1.3225 deg) minus ground truth 100 px (2.6447 deg) is -1.3222 deg. """
+        np.testing.assert_allclose([-1.3222], MM.amplitude_difference(self.matches), atol=1e-4)
 
     def test_azimuth_difference(self):
-        """ Two rightward saccades differ by 0 deg; a downward (270) vs rightward (0) wraps to -90 deg in (-180, 180]. """
+        """ Two rightward saccades differ by 0 deg; pred downward (270) minus gt rightward (0) wraps to -90 deg, and pred
+        rightward minus gt downward wraps to +90 deg, in (-180, 180]. """
         self.assertEqual([0.0], list(MM.azimuth_difference(self.matches)))
         down = _event(L.SACCADE, 0.0, 100, 100, 0, 100)
         matches = peyes.match([_event(L.SACCADE, 0.0, 100, 200)], [down], "onset")
         self.assertEqual([-90.0], list(MM.azimuth_difference(matches)))
+        reversed_matches = peyes.match([down], [_event(L.SACCADE, 0.0, 100, 200)], "onset")
+        self.assertEqual([90.0], list(MM.azimuth_difference(reversed_matches)))
 
     def test_center_pixel_distance(self):
         """ Centers (150, 0) and (125, 0) are 25 px apart. """
