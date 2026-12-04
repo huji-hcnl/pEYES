@@ -61,8 +61,8 @@ outlier bounds added in `0.2.0` reachable.
 - Expanded `.github/workflows/ci.yml`: added nightly and manual (`workflow_dispatch`) triggers, `permissions:
   contents: read`, `"docs/User Guide"` lint checks, a Windows (`windows-latest`, Python `3.12`) test cell, `pip check`
   on floor-pinned and latest dependencies, report-only coverage summaries, and a `package` job running `python -m build`,
-  `twine check --strict`, pure-MIT `sdist` verification, and the `390` unit tests against the built wheel.
-- 186 new tests (212 to 398: `390` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
+  `twine check --strict`, pure-MIT `sdist` verification, and the `393` unit tests against the built wheel.
+- 189 new tests (212 to 401: `393` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
   checked-in Lund2013 regression slice with a 100% synthetic 3-trial dependency-drift fixture (`synthetic_slice.pkl`)
   covering all 7 detectors, event kinematics, matched features, and all 7 event-level SDT metrics.
 
