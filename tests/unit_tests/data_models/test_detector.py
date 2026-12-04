@@ -1263,7 +1263,7 @@ class TestUniformEndExclusivePolicyAndNoTransitionGaps(unittest.TestCase):
                     runs = _label_runs(raw)
                     if trial_name == "glissades" and isinstance(det, NHDetector):
                         self.assertIn(EventLabelEnum.PSO, raw)
-                    for idx_r, (lbl, cnt) in enumerate(runs):
+                    for idx_r, (lbl, _) in enumerate(runs):
                         if lbl == EventLabelEnum.PSO and idx_r > 0:
                             self.assertEqual(
                                 EventLabelEnum.SACCADE, runs[idx_r - 1][0],
