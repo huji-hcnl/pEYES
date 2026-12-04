@@ -258,6 +258,19 @@ class BaseDetector(ABC):
         """
         return round(duration * sr / cnst.MILLISECONDS_PER_SECOND)
 
+    @staticmethod
+    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
+        """
+        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
+        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
+        blinks do not bound the range.
+        """
+        if is_blink is None:
+            return 0, n
+        blinks = np.flatnonzero(is_blink)
+        before, after = blinks[blinks < idx], blinks[blinks >= idx]
+        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
+
     def __str__(self):
         return self.name
 
@@ -1426,19 +1439,6 @@ class NHDetector(BaseDetector):
         is_pso = labels == EventLabelEnum.PSO
         labels[~(is_noise | is_saccade | is_pso | is_blinks | is_nan_velocity)] = EventLabelEnum.FIXATION
         return labels
-
-    @staticmethod
-    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
-        """
-        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
-        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
-        blinks do not bound the range.
-        """
-        if is_blink is None:
-            return 0, n
-        blinks = np.flatnonzero(is_blink)
-        before, after = blinks[blinks < idx], blinks[blinks >= idx]
-        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
 
     @staticmethod
     def _find_local_minimum_index(
