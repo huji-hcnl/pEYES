@@ -41,6 +41,8 @@ outlier bounds added in `0.2.0` reachable.
 
 - `LICENSE` (MIT, for `peyes/`, `tests/`, and `docs/`), `analysis/LICENSE` (CC BY 4.0, for the article's scripts and
   notebooks), and PEP 639 `license = "MIT"` + `license-files = ["LICENSE"]` metadata in `pyproject.toml`.
+- PyPI classifiers in `pyproject.toml`: development status (production/stable), intended audience (science/research),
+  topic (scientific/engineering), OS independence, and Python `3.12`, `3.13`, and `3.14`.
 - `peyes.UnsupportedSamplingRateError` and `peyes.TrialEdgeNaNError` (both `ValueError` subclasses): raised by
   `detect()` when configured durations yield an unusable sample count at the recording's sampling rate (`NHDetector`,
   `REMoDNaVDetector`, and `IDTDetector`/`IDVTDetector` when `window_duration < 2` samples or `window_size > len(t)`,
