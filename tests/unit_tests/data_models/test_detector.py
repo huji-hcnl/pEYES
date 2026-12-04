@@ -371,7 +371,7 @@ class TestIDTDetector(unittest.TestCase):
         self.assertTrue(all(out[:10] == EventLabelEnum.FIXATION))
         self.assertTrue(all(out[10:] == EventLabelEnum.SACCADE))
 
-    def test_distinct_fixations_do_not_coalesce_and_short_tail_or_nan_window_rejected(self):
+    def test_distinct_fixations_do_not_coalesce_and_invalid_inputs_rejected(self):
         det = IDTDetector(
             missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0,
             dispersion_threshold=2.7, window_duration=55.0,
@@ -386,6 +386,26 @@ class TestIDTDetector(unittest.TestCase):
             IDTDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, window_duration=-10.0)
         with self.assertRaises(UnsupportedSamplingRateError):
             det.detect(t[:10], x[:10], y[:10], _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+
+    def test_window_needs_window_size_finite_samples_and_short_tail_is_not_fixation(self):
+        """ A candidate window with fewer than `window_size` finite samples cannot open a fixation, however tight. """
+        det = IDTDetector(
+            missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0, dispersion_threshold=2.7, window_duration=10.0,
+        )
+        det._sr = _SAMPLING_RATE_HZ
+        n = 30
+        t, y = np.arange(n) * _DT_MS, np.full(n, 500.0)
+        x = np.full(n, 500.0)
+        x[::2] = np.nan  # every 5-sample window holds only 2-3 finite samples
+        labels = np.full(n, EventLabelEnum.UNDEFINED, dtype=np.int8)
+        out = det._detect_impl(t, x, y, labels, _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertNotIn(EventLabelEnum.FIXATION, out)
+
+        x_tail = np.full(n, 500.0)
+        x_tail[27:] += _deg_to_px(10.0)  # a 3-sample tail, shorter than the 5-sample window
+        out_tail = det._detect_impl(t, x_tail, y, labels.copy(), _VIEWER_DISTANCE_CM, _PIXEL_SIZE_CM)
+        self.assertTrue(all(out_tail[:27] == EventLabelEnum.FIXATION))
+        self.assertTrue(all(out_tail[27:] == EventLabelEnum.SACCADE))
 
 
 class TestIDVTDetector(unittest.TestCase):
