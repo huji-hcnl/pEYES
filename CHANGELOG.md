@@ -61,8 +61,8 @@ outlier bounds added in `0.2.0` reachable.
 - Expanded `.github/workflows/ci.yml`: added nightly and manual (`workflow_dispatch`) triggers, `permissions:
   contents: read`, `"docs/User Guide"` lint checks, a Windows (`windows-latest`, Python `3.12`) test cell, `pip check`
   on floor-pinned and latest dependencies, report-only coverage summaries, and a `package` job running `python -m build`,
-  `twine check --strict`, pure-MIT `sdist` verification, and the `393` unit tests against the built wheel.
-- 189 new tests (212 to 401: `393` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
+  `twine check --strict`, pure-MIT `sdist` verification, and the `396` unit tests against the built wheel.
+- 192 new tests (212 to 404: `396` in `tests/unit_tests/` plus `8` in `tests/regression_tests/`), and replaced the
   checked-in Lund2013 regression slice with a 100% synthetic 3-trial dependency-drift fixture (`synthetic_slice.pkl`)
   covering all 7 detectors, event kinematics, matched features, and all 7 event-level SDT metrics.
 
@@ -104,7 +104,8 @@ outlier bounds added in `0.2.0` reachable.
 - `NHDetector` and `REMoDNaVDetector` wrap recent SciPy's Savitzky-Golay edge-`NaN` `ValueError` ([#35]) as
   `TrialEdgeNaNError` naming the cause and workaround (trim missing samples from the first/last filter window, accounting
   for `remodnav`'s blink dilation), while propagating unrelated `ValueError`s unchanged.
-- `analysis/` no longer mutates `peyes`'s global `EVENT_MAPPING` on import or `_SDT_METRICS` in place, and
+- `analysis/` configures its article outlier bounds explicitly in pipelines and experiment `_helpers.py` rather than
+  mutating `peyes`'s global `EVENT_MAPPING` on `analysis.utils` import, no longer mutates `_SDT_METRICS` in place, and
   `analysis/statistics/_helpers.py::friedman_nemenyi` now calls block-aware `scikit_posthocs.posthoc_nemenyi_friedman`.
   Every statistical helper (`mann_whitney`, `wilcoxon`, `kruskal_wallis_dunns`, `friedman_nemenyi`, and
   `matched_features.wilcoxon_signed_rank`) now excludes human annotators from detector comparisons.
@@ -124,7 +125,7 @@ Re-running the article's analysis end to end on the 20 Lund2013 image recordings
   HFC) keep their significance (`p <= 3.6e-04`, largest `p = 3.56e-04`) and direction, and 52 of 54 keep their Cohen
   effect-size band (`52` large, `1` medium, `1` small; the two Lund2013 saccade-offset `d'` Friedman tests narrow by one
   band as I-DT and I-DVT improve). Across all `1,008` pairwise post-hoc cells (`630` Lund2013, `378` HFC), `110` change
-  significance under the correct post-hoc tests (`60` lose, `50` gain, `0` reverse direction; `79` under the article's
+  significance under the correct post-hoc tests (`60` lose, `50` gain, `0` reverse direction; `78` under the article's
   Friedman post-hoc test). Under the block-aware Nemenyi post-hoc test, no detector significantly outperforms Engbert on
   HFC (`14/14` Friedman tests) or on `20/22` Lund2013 Friedman tests; the `2` saccade-offset exceptions where REMoDNaV
   leads match the article's own report.
@@ -135,22 +136,26 @@ Re-running the article's analysis end to end on the 20 Lund2013 image recordings
 - **Table 3 & Methods text**: Fixation peak-velocity coverage shifts `71.66%` -> `68.15%`, saccade peak-velocity
   `99.57%` -> `98.82%`, and saccade minimum-velocity `23.36%` -> `25.51%` (in the adjacent Methods text, `"over 75%"`
   becomes `74.5%` and `"28%"` becomes `31.9%`).
-- **Table 4 (Lund2013) & Table 28 (HFC)**: Preventing consecutive-window coalescence across saccades raises hit rates
-  (in percentage points) by `+33.4` to `+36.4` (Lund2013) and `+40.4` to `+42.3` (HFC) for I-DT, and `+31.7` to `+33.7`
-  and `+37.7` to `+38.7` for I-DVT. Other hit-rate shifts (Lund2013 / HFC): NH `-8.7` to `-5.6` / `+1.9` to `+2.2`;
-  I-VT `+4.5` to `+5.8` / `+19.0` to `+21.9`; I-VVT `+0.9` to `+3.3` / `+0.5` to `+3.1`; Engbert `+0.4` to `+1.1` /
-  `0.0` to `+0.5`; REMoDNaV `0.0` / `0.0`. Largest mean timing shifts (`|RTO|`): `3.08` samples on Lund2013 (I-DVT
-  fixation onsets, GT MN; I-DT `2.94`) and `1.91` samples on HFC (NH fixation onsets, GT RA).
-- **Fig. 1 (inlier events)**: Splitting coalesced dispersion windows and enforcing `NHDetector.min_fixation_duration`
-  reduces inlier fixation counts for I-DT (`-59.1%`, median duration `372` -> `240` ms, amplitude `1.94` -> `1.28` deg),
-  I-DVT (`-56.9%`, `386` -> `240` ms), NH (`-25.4%` fixations, `-7.2%` saccades, median saccade amplitude `4.98` ->
-  `5.45` deg), REMoDNaV (`-8.2%` fixations, `-0.7%` saccades), Engbert (`-7.0%` fixations, `-4.2%` saccades), and I-VVT
-  (`-1.7%` fixations, `-3.8%` saccades), while I-VT detects `+4.8%` fixations and `+2.0%` saccades.
+- **Table 4 (Lund2013) & Table 28 (HFC)**: Preventing consecutive-window coalescence across saccades and enforcing
+  valid-sample, blink-bounded dispersion windows raises hit rates (in percentage points) by `+33.4` to `+36.4`
+  (Lund2013) and `+40.4` to `+42.3` (HFC) for I-DT, and `+31.7` to `+33.8` and `+37.7` to `+38.7` for I-DVT. Other
+  hit-rate shifts (Lund2013 / HFC): NH `-8.7` to `-5.6` / `+1.9` to `+2.2`; I-VT `+4.5` to `+5.8` / `+19.0` to `+21.9`;
+  I-VVT `+0.9` to `+3.3` / `+0.5` to `+3.1`; Engbert `+0.4` to `+1.1` / `0.0` to `+0.5`; REMoDNaV `0.0` / `0.0`. Largest
+  mean timing shifts (`|RTO|`): `3.03` samples on Lund2013 (I-DVT fixation onsets, GT MN; I-DT `2.89`) and `1.91`
+  samples on HFC (NH fixation onsets, GT RA).
+- **Fig. 1 (inlier events)**: Splitting coalesced dispersion windows and enforcing valid-sample, blink-bounded windows
+  increases inlier fixation counts for I-DT (`+88.7%`, `345` -> `651`, median duration `372` -> `225` ms, amplitude
+  `1.94` -> `1.46` deg; `+1.6%` saccades) and I-DVT (`+99.1%`, `327` -> `651`, `386` -> `225` ms, `1.94` -> `1.46` deg;
+  `-0.4%` saccades), while enforcing `NHDetector.min_fixation_duration` and updated NH boundaries reduces NH inlier
+  counts (`-8.2%` fixations, `-3.0%` saccades, median saccade amplitude `4.98` -> `5.97` deg). Linear
+  velocity-threshold conversions shift I-VT (`+8.3%` fixations, `+7.3%` saccades) and I-VVT (`-1.7%` fixations,
+  `+1.2%` saccades), Engbert moves slightly (`+0.8%` fixations, `-0.6%` saccades), and REMoDNaV is unchanged (`0.0%`
+  fixations and saccades).
 - **Table 1 & Fig. 2**: All seven detectors preserve all `33` blink events on the 20 image recordings (up from `1` for
   I-DT, `6` for NH, and `29` for the others in the published arm), leaving all `35` Table 1 marks unchanged. I-DT's mean
-  agreement with RA in Fig. 2 rises from `0.23` -> `0.31` (Cohen's kappa), `0.33` -> `0.39` (MCC), and `0.79` -> `0.81`
-  (`1 - NLD`); I-DVT rises `0.27` -> `0.30` (kappa) and `0.37` -> `0.38` (MCC); NH rises `0.44` -> `0.46` (kappa),
-  `0.48` -> `0.49` (MCC), and `0.82` -> `0.83` (`1 - NLD`).
+  agreement with RA in Fig. 2 rises from `0.23` -> `0.30` (Cohen's kappa; `0.227` -> `0.304`), `0.33` -> `0.39` (MCC),
+  and `0.79` -> `0.81` (`1 - NLD`); I-DVT rises `0.27` -> `0.30` (kappa) and `0.37` -> `0.38` (MCC); NH rises `0.44` ->
+  `0.46` (kappa), `0.48` -> `0.49` (MCC), and `0.82` -> `0.83` (`1 - NLD`).
 - **Unchanged**: Raw human-annotation statistics (Table 2 and HFC text).
 - **Independent discrepancies in the printed article**: Fig. 6 and Table 4 mix outputs from two historical notebook runs
   (before and after a May 2025 sampling-rate change and a June 2025 REMoDNaV minimum saccade duration fix) plus 4
