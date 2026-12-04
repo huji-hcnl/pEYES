@@ -18,7 +18,8 @@ def get_features(
         - 'offset': the difference in end time of the events, as prediction - ground_truth (ms)
         - 'duration': the difference in duration of the events, as prediction - ground_truth (ms)
         - 'amplitude': the difference in amplitude of the events, as prediction - ground_truth (deg)
-        - 'azimuth': the angular difference in azimuth of the events, as prediction - ground_truth, wrapped into (-180, 180] (deg)
+        - 'azimuth': the angular difference in azimuth of the events, as prediction - ground_truth, wrapped into
+            (-180, 180] (deg)
         - 'center_pixel_distance': the distance between the center pixels of the events (px)
         - 'time_overlap': the overlap in time between the events, as a fraction of the ground-truth event's duration
         - 'time_iou': the intersection over union in time between the events
