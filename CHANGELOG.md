@@ -185,6 +185,12 @@ Re-running the article's analysis end to end on the 20 Lund2013 image recordings
 - **Sampling-rate row counting**: Single dropped samples (< 3 typical intervals) lower the estimated rate (1% dropped at
   500 Hz reads `495.0 Hz`) and duplicated rows raise it, because timestamp arrays alone cannot distinguish them from
   coarse clock quantization.
+- **`IDTDetector` and `IDVTDetector` after a short dropout ([#41])**: When gaze moves during a non-blink dropout (fewer than
+  `min_event_samples` missing samples), the first `min_event_samples` valid samples after the dropout are kept out of
+  the next fixation, although gaze already rests at its new position (I-DT labels them `SACCADE`; I-DVT relabels them
+  by velocity). The coalescence guard counts its `min_event_samples` gap from the first valid sample after the dropout,
+  not from the end of the previous fixation. Counting the dropout would leave only `UNDEFINED` samples between the two
+  fixations and drop the saccade event, so the guard is kept as is.
 
 ### Design notes (NHDetector)
 
@@ -389,3 +395,4 @@ Initial release, as used for [Nir & Deouell (2026)](https://doi.org/10.3758/s134
 [#26]: https://github.com/huji-hcnl/pEYES/issues/26
 [#27]: https://github.com/huji-hcnl/pEYES/issues/27
 [#35]: https://github.com/huji-hcnl/pEYES/issues/35
+[#41]: https://github.com/huji-hcnl/pEYES/issues/41

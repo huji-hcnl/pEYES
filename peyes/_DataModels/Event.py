@@ -195,7 +195,6 @@ class BaseEvent(ABC):
         reasons.extend(self._out_of_range_reasons(
             self.peak_acceleration, cnst.MIN_ACCELERATION_STR, cnst.MAX_ACCELERATION_STR
         ))
-        # TODO: check dispersion
         return reasons
 
     def _out_of_range_reasons(self, value: float, min_key: str, max_key: str) -> List[str]:

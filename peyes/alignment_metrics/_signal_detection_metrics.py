@@ -104,7 +104,6 @@ def _signal_detection_metrics(
     counted separately, but null-windows (N) are counted once. This results in ((PP-TP)/N) exceeding the range [0, 1].
     This mostly happens when considering multiple positive labels, because their inter-event-interval may be smaller
     than the window-size.
-    # TODO: Consider adding a "correction" parameter to handle this case.
 
     Note: N (the number of negative "windows") is `(len(channel) - (2*threshold+1)*P) / (2*threshold+1)`, and is
     deliberately left as a float rather than rounded/truncated to an int - this is by design, not an oversight.

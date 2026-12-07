@@ -204,7 +204,6 @@ def feature_relationship(
     fig = px.scatter(
         summary_df, x=x_feature, y=y_feature,
         color=cnst.LABEL_STR, symbol="is_outlier", symbol_map={True: "x", False: "circle"},
-        # TODO: use color_discrete_map argument to set default event colors
         log_x=kwargs.get("log_x", False), marginal_x=marg_x, log_y=kwargs.get("log_y", False), marginal_y=marg_y,
         **trendline_options
     )

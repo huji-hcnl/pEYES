@@ -77,7 +77,6 @@ def false_alarm_rate(
     Calculates the false-alarm rate for the given ground-truth and predicted events, where successfully matched events
     are considered true positives. The provided labels are considered as "positive" events.
     Note: False-Alarm rate could exceed 1.0 if there are many false alarms (pp - tp) and few negative GT events (n).
-    # TODO: Consider adding a "correction" parameter to handle this case.
 
     :param ground_truth: all ground-truth events
     :param prediction: all predicted events

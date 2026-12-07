@@ -12,8 +12,6 @@ import peyes._utils.visualization_utils as vis_utils
 from peyes._utils.vector_utils import is_one_dimensional
 from peyes._utils.pixel_utils import cast_to_integers
 
-# TODO: create figure of y-coordinates over x-coordinates with color changing according to event labels
-
 
 def gaze_heatmap(
         x: np.ndarray,
