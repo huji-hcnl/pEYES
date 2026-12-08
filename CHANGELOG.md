@@ -3,7 +3,7 @@
 All notable changes to pEYES are documented here. This project uses [semantic versioning](https://semver.org);
 while the major version is `0`, breaking changes bump the **minor** version.
 
-## [1.0.0] - not yet released
+## [1.0.0] - 2026-12-07
 
 This release applies the article-facing fixes deferred from `0.2.x` because correcting them alters values reported in
 [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5), together with pre-release detection, matching,
