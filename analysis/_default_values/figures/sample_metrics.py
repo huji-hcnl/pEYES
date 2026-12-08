@@ -4,9 +4,10 @@ import plotly.io as pio
 import peyes
 import analysis.statistics.sample_metrics as sm
 from analysis._default_values._helpers import *
-from peyes._DataModels.EventLabelEnum import EventLabelEnum
 
 pio.renderers.default = "browser"
+FIXATION_LABEL = int(peyes.parse_label("fixation"))
+SACCADE_LABEL = int(peyes.parse_label("saccade"))
 
 # GLOBAL METRICS
 ######################
@@ -37,13 +38,13 @@ peyes.visualize.save_figure(
 
 # Load Data for fixations & saccades
 fixation_sdt = sm.load_sdt(
-    DATASET_NAME, PROCESSED_DATA_DIR, label=EventLabelEnum.FIXATION.value, stimulus_type=STIMULUS_TYPE, metric=None
+    DATASET_NAME, PROCESSED_DATA_DIR, label=FIXATION_LABEL, stimulus_type=STIMULUS_TYPE, metric=None
 )
 fixation_sdt = fixation_sdt.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]]  # Keep only d' and f1 metrics
 fixation_sdt = fixation_sdt.rename(index=lambda idx: f"fixation_{idx}")     # Rename index
 
 saccade_sdt = sm.load_sdt(
-    DATASET_NAME, PROCESSED_DATA_DIR, label=EventLabelEnum.SACCADE.value, stimulus_type=STIMULUS_TYPE, metric=None
+    DATASET_NAME, PROCESSED_DATA_DIR, label=SACCADE_LABEL, stimulus_type=STIMULUS_TYPE, metric=None
 )
 saccade_sdt = saccade_sdt.loc[[peyes.constants.D_PRIME_STR, peyes.constants.F1_STR]]  # Keep only d' and f1 metrics
 saccade_sdt = saccade_sdt.rename(index=lambda idx: f"saccade_{idx}")     # Rename index

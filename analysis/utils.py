@@ -18,11 +18,14 @@ OUTPUT_DIR = os.path.join(BASE_DIR, peyes.constants.OUTPUT_STR)
 
 ###########################
 
-# C-6: `BaseEvent.get_outlier_reasons()` gained velocity/acceleration outlier checks (on by default for
-# fixations/saccades), but the article's figures/analyses were computed under duration-and-screen-bounds-only
-# outlier detection. Disable the new checks here, once, for all of analysis/, to keep that behavior unchanged.
-peyes.set_event_configurations("fixation", max_acceleration=np.nan)
-peyes.set_event_configurations("saccade", max_velocity=np.nan)
+def configure_article_outlier_bounds() -> None:
+    """
+    Disables velocity/acceleration outlier thresholds so analysis/ uses duration-and-screen-bounds-only
+    outlier detection matching the published article. Called explicitly by analysis pipelines rather than
+    mutating peyes global state on import.
+    """
+    peyes.set_event_configurations("fixation", max_acceleration=np.nan)
+    peyes.set_event_configurations("saccade", max_velocity=np.nan)
 
 ###########################
 
@@ -45,6 +48,8 @@ DATASET_ANNOTATORS = {
     "hfc": ['IH', 'DN', 'JV', 'JB', 'JF', 'KH', 'MN', 'MS', 'PZ', 'RA', 'RH', 'TC']
 }
 _ALL_ANNOTATORS = [annot for annotators in DATASET_ANNOTATORS.values() for annot in annotators]
+ANNOTATOR_NAMES = frozenset(_ALL_ANNOTATORS)
+DETECTOR_NAMES = ("ivt", "ivvt", "idt", "idvt", "engbert", "nh", "remodnav")
 
 METRICS_CONFIG = {
     # metric -> (name, order, value range)
@@ -145,7 +150,7 @@ def get_labeler_color(labeler: str, idx: int, colors) -> str:
         for p in possibilities:
             if p in colors:
                 return colors[p]
-        return colors[idx % len(colors)]
+        return DEFAULT_DISCRETE_COLORMAP[idx % len(DEFAULT_DISCRETE_COLORMAP)]
     else:
         raise TypeError(f"Unknown colors type: {type(colors)}")
 

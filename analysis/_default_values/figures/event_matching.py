@@ -56,7 +56,7 @@ matched_saccade_sdt = msdt.load(
 )
 
 saccade_statistics, saccade_pvalues, saccade_dunns, saccade_Ns = msdt.kruskal_wallis_dunns(
-    matched_fixations_sdt,
+    matched_saccade_sdt,
     f"{MATCHING_SCHEME}_{THRESHOLD}",
     [GT1, GT2],
     metrics=METRICS,
@@ -66,12 +66,12 @@ saccade_statistics, saccade_pvalues, saccade_dunns, saccade_Ns = msdt.kruskal_wa
 ### Show Figures
 
 saccade_single_threshold_fig = msdt.single_scheme_figure(
-    matched_fixations_sdt, f"{MATCHING_SCHEME}_{THRESHOLD}", GT1, gt2=GT2, metrics=METRICS, only_box=False
+    matched_saccade_sdt, f"{MATCHING_SCHEME}_{THRESHOLD}", GT1, gt2=GT2, metrics=METRICS, only_box=False
 )
 saccade_single_threshold_fig.show()
 
 saccade_multi_threshold_figs = msdt.multi_metric_figure(
-    matched_fixations_sdt,
+    matched_saccade_sdt,
     MATCHING_SCHEME,
     [peyes.constants.MATCH_RATIO_STR, peyes.constants.F1_STR, peyes.constants.D_PRIME_STR],
     show_other_gt=True, show_err_bands=True

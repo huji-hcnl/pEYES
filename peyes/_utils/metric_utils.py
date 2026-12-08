@@ -69,6 +69,10 @@ def dprime_and_criterion(p: int, n: float, pp: int, tp: int, correction: Optiona
         return d_prime, criterion
 
 
+_MACMILLAN_CORRECTIONS = frozenset({"mk", "m&k", "macmillan_kaplan", "macmillan"})
+_LOGLINEAR_CORRECTIONS = frozenset({"ll", "loglinear", "log_linear", "hautus"})
+
+
 def _dprime_rates(p: int, n: float, pp: int, tp: int, correction: Optional[str]) -> (float, float):
     """
     Calculates hit-rate and false-alarm rate for computing d-prime. Optionally applies a correction for floor/ceiling
@@ -78,34 +82,33 @@ def _dprime_rates(p: int, n: float, pp: int, tp: int, correction: Optional[str])
     fp = pp - tp
     if not 0 <= tp <= min(p, pp):
         raise ValueError(f"True Positive count must be between 0 and min(p, pp) = {min(p, pp)}; got: {tp}")
-    # assert 0 <= fp <= n, f"False Positive count must be between 0 and n = {n}; got: {fp}"
-    # NOTE: when comparing events (not labels), it doesn't hold that 0 <= fp <= n
-    hit_rate = tp / p if p > 0 else np.nan
-    false_alarm_rate = fp / n if n > 0 else np.nan
-    if 0 < hit_rate < 1 and 0 < false_alarm_rate < 1:
-        # no correction needed
-        return hit_rate, false_alarm_rate
     corr = (correction or "").lower().strip().replace(" ", "_").replace("-", "_")
-    if corr is None or not corr:
+    if corr and corr not in _MACMILLAN_CORRECTIONS and corr not in _LOGLINEAR_CORRECTIONS:
+        raise ValueError(f"Invalid correction: {correction}")
+    if p <= 0 or n <= 0 or tp > p or fp < 0 or fp > n:
+        return np.nan, np.nan
+    hit_rate = tp / p
+    false_alarm_rate = fp / n
+    if 0 < hit_rate < 1 and 0 < false_alarm_rate < 1:
         return hit_rate, false_alarm_rate
-    if corr in {"mk", "m&k", "macmillan_kaplan", "macmillan"}:
-        # apply Macmillan & Kaplan (1985) correction
+    if not corr:
+        return hit_rate, false_alarm_rate
+    if corr in _MACMILLAN_CORRECTIONS:
+        if 0.5 / p >= 1 or 0.5 / n >= 1:
+            return np.nan, np.nan
         if hit_rate == 0:
             hit_rate = 0.5 / p
-        if hit_rate == 1:
+        elif hit_rate == 1:
             hit_rate = 1 - 0.5 / p
         if false_alarm_rate == 0:
             false_alarm_rate = 0.5 / n
-        if false_alarm_rate == 1:
+        elif false_alarm_rate == 1:
             false_alarm_rate = 1 - 0.5 / n
         return hit_rate, false_alarm_rate
-    if corr in {"ll", "loglinear", "log_linear", "hautus"}:
-        # apply Hautus (1995) correction
-        prevalence = p / (p + n) if p + n > 0 else np.nan
-        new_tp, new_fp = tp + prevalence, fp + 1 - prevalence
-        new_p, new_n = p + 2 * prevalence, n + 2 * (1 - prevalence)
-        hit_rate = new_tp / new_p if new_p > 0 else np.nan
-        false_alarm_rate = new_fp / new_n if new_n > 0 else np.nan
-        return hit_rate, false_alarm_rate
-    raise ValueError(f"Invalid correction: {correction}")
+    prevalence = p / (p + n) if p + n > 0 else np.nan
+    new_tp, new_fp = tp + prevalence, fp + 1 - prevalence
+    new_p, new_n = p + 2 * prevalence, n + 2 * (1 - prevalence)
+    hit_rate = new_tp / new_p if new_p > 0 else np.nan
+    false_alarm_rate = new_fp / new_n if new_n > 0 else np.nan
+    return hit_rate, false_alarm_rate
 

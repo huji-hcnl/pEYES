@@ -7,6 +7,8 @@ import peyes
 
 import analysis.utils as u
 
+u.configure_article_outlier_bounds()
+
 DATASET_NAME = "hfc"
 STIMULUS_TYPE = "free_viewing"
 # HFC has 12 annotators total. Documented/named ones: IH (24y experience, lab "Exp Psy Utrecht"), DN (10y, lab

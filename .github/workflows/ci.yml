@@ -4,6 +4,12 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"   # nightly; off-minute to avoid the top-of-hour GitHub Actions queue
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint:
@@ -14,46 +20,96 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install ruff
-        run: pip install ruff
+        run: pip install ruff==0.16.5
       - name: Lint
-        run: ruff check peyes tests
+        run: ruff check peyes tests "docs/User Guide"
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and sdist and verify metadata
+        run: |
+          pip install build twine
+          python -m build
+          twine check --strict dist/*
+      - name: Verify pure-MIT sdist contents and run unit tests against built wheel
+        run: |
+          python -c "
+          import glob, tarfile
+          sdists = glob.glob('dist/*.tar.gz')
+          assert len(sdists) == 1, sdists
+          with tarfile.open(sdists[0], 'r:gz') as tf:
+              names = tf.getnames()
+              assert not any('/analysis/' in n or '/regression_tests/' in n for n in names), names
+              tf.extractall('/tmp/sdist_check')
+          "
+          pip install dist/*.whl
+          sdist_root=$(find /tmp/sdist_check -maxdepth 1 -mindepth 1 -type d)
+          rm -rf "$sdist_root/peyes"
+          cd "$sdist_root"
+          python -m unittest discover -s tests/unit_tests -v
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # floor-pinned deps have no Python 3.14 wheels (confirmed via PyPI), so 3.12+floor and 3.14+latest
-        # are the two cells that matter - the declared minimum, and the actual modern target. A 3.12+latest
-        # cell would just retest the same "latest" versions as 3.14+latest on an older interpreter, with no
-        # extra signal.
+        # cover the declared minimum and modern target on Linux, plus 3.12+latest on Windows.
         include:
-          - python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.12"
             deps: floor
-          - python-version: "3.14"
+          - os: ubuntu-latest
+            python-version: "3.14"
+            deps: latest
+          - os: windows-latest
+            python-version: "3.12"
             deps: latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install package
-        run: pip install -e .
       - name: Pin to floor dependency versions
         if: matrix.deps == 'floor'
-        run: >
-          pip install
-          numpy==1.26.4 pandas==2.2.3 scipy==1.11.4 plotly==6.1.1 opencv-python==4.9.0.80
-          overrides==7.7.0 requests==2.32.5 scikit-learn==1.5.0 statsmodels==0.14.0 tqdm==4.66.6
-          python-Levenshtein==0.25.1 remodnav==1.1.2 liac-arff==2.4.0 kaleido==1.0.0
-      - name: Run tests
-        run: python -m unittest discover -s tests -v
-      - name: Kaleido smoke test (write_image, guards against #15 regressing)
         run: |
-          timeout 90 python -c "
-          import kaleido
-          import plotly.graph_objects as go
-          kaleido.get_chrome_sync()
-          go.Figure(data=[go.Scatter(y=[1, 3, 2])]).write_image('kaleido_smoke_test.png')
-          print('kaleido write_image() OK')
-          "
+          pip install \
+            numpy==1.26.4 pandas==2.2.3 scipy==1.12.0 plotly==6.1.1 opencv-python==4.9.0.80 \
+            overrides==7.7.0 requests==2.32.5 scikit-learn==1.5.0 statsmodels==0.14.0 tqdm==4.66.6 \
+            python-Levenshtein==0.25.1 remodnav==1.1.2 liac-arff==2.4.0 kaleido==1.0.0 scikit-posthocs==0.9.0
+      - name: Install package with analysis extras
+        run: |
+          pip install -e ".[analysis]"
+          pip check
+      - name: Install coverage (CI only)
+        run: pip install coverage
+      - name: Run tests under coverage
+        run: coverage run -m unittest discover -s tests -v
+      # Coverage is report-only: no threshold is set anywhere, and the steps below cannot fail the build.
+      - name: Coverage report
+        if: always()
+        shell: bash
+        run: |
+          echo '### Coverage (${{ matrix.os }}, py${{ matrix.python-version }}, ${{ matrix.deps }} deps)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          coverage report -m >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          coverage xml || true
+      - name: Upload coverage XML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}-py${{ matrix.python-version }}-${{ matrix.deps }}
+          path: coverage.xml
+          if-no-files-found: ignore
+      - name: Kaleido smoke test (write_image, guards against #15 regressing)
+        shell: bash
+        run: >
+          python -c "import subprocess, sys;
+          code = 'import kaleido, plotly.graph_objects as go; kaleido.get_chrome_sync(); go.Figure(data=[go.Scatter(y=[1, 3, 2])]).write_image(\"kaleido_smoke_test.png\"); print(\"kaleido write_image() OK\")';
+          subprocess.run([sys.executable, '-c', code], check=True, timeout=90)"

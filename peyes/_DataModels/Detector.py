@@ -13,6 +13,7 @@ from scipy.signal import savgol_filter
 
 import peyes._utils.constants as cnst
 import peyes._DataModels.config as cnfg
+from peyes._utils.errors import UnsupportedSamplingRateError, raise_if_edge_nan
 from peyes._utils.vector_utils import get_chunk_indices, is_one_dimensional, merge_chunks, reset_short_chunks
 from peyes._utils.pixel_utils import (
     calculate_velocities, line_dispersion, pixels_to_visual_angle, visual_angle_to_pixels
@@ -36,7 +37,7 @@ class BaseDetector(ABC):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     """
     _ARTICLES: List[str]
@@ -72,10 +73,14 @@ class BaseDetector(ABC):
             t: np.ndarray,
             x: np.ndarray,
             y: np.ndarray,
-            viewer_distance_cm: float,
-            pixel_size_cm: float,
-    ) -> (EventLabelSequenceType, dict):
+            viewer_distance_cm: Optional[float] = None,
+            pixel_size_cm: Optional[float] = None,
+    ) -> Tuple[EventLabelSequenceType, dict]:
         start_time = time.time()
+        if viewer_distance_cm is None:
+            viewer_distance_cm = cnfg.VIEWER_DISTANCE
+        if pixel_size_cm is None:
+            pixel_size_cm = cnfg.SCREEN_MONITOR[cnst.PIXEL_SIZE_STR]
         if not np.isfinite(viewer_distance_cm) or viewer_distance_cm <= 0:
             raise ValueError("Viewer distance must be a positive finite number")
         if not np.isfinite(pixel_size_cm) or pixel_size_cm <= 0:
@@ -85,26 +90,23 @@ class BaseDetector(ABC):
             warnings.warn(
                 "`t` is not strictly monotonically increasing; sampling-rate-derived values may be off", stacklevel=2
             )
-        # reset rather than update-only, so metadata from a previous detect() call on this instance can't
-        # leak into this call's result (D-20) - currently a no-op in practice since every _detect_impl only
-        # ever writes a fixed, unconditional set of keys, but that's incidental, not guaranteed.
         self._metadata = {}
         self._sr = calculate_sampling_rate(t)
-        # D-27: a real int dtype instead of `object` (holding EventLabelEnum instances) - int8 covers
-        # EventLabelEnum's 6 values with room to spare. Every array op downstream (==, boolean-mask
-        # assignment, np.diff-based chunking in merge_chunks/reset_short_chunks) works identically either
-        # way; `parse_label` (called at the very end of this method) already normalizes numpy int scalars of
-        # any dtype into real EventLabelEnum objects before this function returns, verified directly.
+        self._check_sampling_rate()
         labels = np.full_like(t, EventLabelEnum.UNDEFINED, dtype=np.int8)
         is_blink = self._detect_blinks(x, y)
-        # detect blinks and replace blink-samples with NaN
         labels[is_blink] = EventLabelEnum.BLINK
-        x_copy, y_copy = copy.deepcopy(x), copy.deepcopy(y)
-        x_copy[is_blink] = np.nan
-        y_copy[is_blink] = np.nan
+        x_copy, y_copy = x.copy(), y.copy()
+        raw_missing = np.isnan(x_copy) | np.isnan(y_copy)
+        if not np.isnan(self._missing_value):
+            raw_missing = raw_missing | (x_copy == self._missing_value) | (y_copy == self._missing_value)
+        x_copy[is_blink | raw_missing] = np.nan
+        y_copy[is_blink | raw_missing] = np.nan
         labels = self._detect_impl(t, x_copy, y_copy, labels, viewer_distance_cm, pixel_size_cm)
-        labels = merge_chunks(labels, self.min_event_samples)
         labels = reset_short_chunks(labels, self.min_event_samples, EventLabelEnum.UNDEFINED)
+        labels = merge_chunks(
+            labels, max(0, self.min_event_samples - 1), exclude_values={EventLabelEnum.UNDEFINED}
+        )
         labels = [parse_label(l) for l in labels]
         self._metadata.update({
             cnst.SAMPLING_RATE_STR: self.sr,
@@ -184,7 +186,7 @@ class BaseDetector(ABC):
         """ List of articles to cite when using this detector """
         if not cls._ARTICLES:
             raise AttributeError(f"Class {cls.__name__} must implement class attribute `_{cnst.ARTICLES_STR}`")
-        return cls._ARTICLES
+        return list(cls._ARTICLES)
 
     @classmethod
     @final
@@ -211,25 +213,22 @@ class BaseDetector(ABC):
         :param y: y-coordinates
         :return: boolean array indicating blink candidates
         """
-        is_blink = np.zeros_like(x, dtype=bool)
-        # identify samples where x or y are missing as blinks
-        is_missing_x = np.isnan(x) if np.isnan(self.missing_value) else x == self.missing_value
-        is_missing_y = np.isnan(y) if np.isnan(self.missing_value) else y == self.missing_value
-        is_blink[is_missing_x | is_missing_y] = True
-        # merge consecutive blinks if they are close enough to each other:
-        is_blink = merge_chunks(is_blink, self.min_event_samples)
-        # ignore blinks if they are shorter than the minimum event duration:
+        is_blink = np.isnan(x) | np.isnan(y)
+        if not np.isnan(self.missing_value):
+            is_blink = is_blink | (x == self.missing_value) | (y == self.missing_value)
         is_blink = reset_short_chunks(is_blink, self.min_event_samples, False)
-        # pad remaining blinks by the given amount:
+        is_blink = merge_chunks(is_blink, max(0, self.min_event_samples - 1), exclude_values={False})
         pad_samples = self.pad_blinks_samples
         if pad_samples == 0:
             return is_blink
-        # `binary_dilation` with a (2 * pad + 1)-wide structure pads symmetrically; the previous
-        # loop used an exclusive slice end, so it added `pad_samples` before but only
-        # `pad_samples - 1` after each blink sample.
         return binary_dilation(is_blink, structure=np.ones(2 * pad_samples + 1, dtype=bool))
 
-    def _reshape_vectors(self, t: np.ndarray, x: np.ndarray, y: np.ndarray) -> (np.ndarray, np.ndarray, np.ndarray):
+    def _reshape_vectors(
+            self, t: np.ndarray, x: np.ndarray, y: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        t = np.asarray(t, dtype=float)
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
         if not is_one_dimensional(t):
             raise ValueError("`t` must be one-dimensional")
         if not is_one_dimensional(x):
@@ -243,6 +242,13 @@ class BaseDetector(ABC):
             raise ValueError("t, x and y must have the same length")
         return t, x, y
 
+    def _check_sampling_rate(self) -> None:
+        """
+        Called by `detect()` once the sampling rate is known. Subclasses override it to raise
+        `peyes.UnsupportedSamplingRateError` if they cannot run at `self.sr`; the default accepts every rate.
+        """
+        return None
+
     @staticmethod
     def _calc_num_samples(duration: float, sr: float) -> int:
         """
@@ -251,6 +257,19 @@ class BaseDetector(ABC):
         :return: int; number of samples
         """
         return round(duration * sr / cnst.MILLISECONDS_PER_SECOND)
+
+    @staticmethod
+    def _blink_bounds(is_blink: Optional[np.ndarray], idx: int, n: int) -> Tuple[int, int]:
+        """
+        The search range around `idx` that no blink interrupts: the 1st sample after the nearest blink before `idx`
+        (0 if none) and the 1st sample of the nearest blink at or after `idx` (n if none). NaN samples that are not
+        blinks do not bound the range.
+        """
+        if is_blink is None:
+            return 0, n
+        blinks = np.flatnonzero(is_blink)
+        before, after = blinks[blinks < idx], blinks[blinks >= idx]
+        return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) if len(after) else n)
 
     def __str__(self):
         return self.name
@@ -272,6 +291,11 @@ class IGlobalThresholdDetector(ABC):  # noqa: B024  # mixin: shares a helper, de
             return visual_angle_to_pixels(threshold_deg, vd, ps, use_radians=False)
         raise ValueError(f"Invalid unit: {unit}")
 
+    @staticmethod
+    def _velocity_threshold_to_px(threshold_deg: float, vd: float, ps: float) -> float:
+        """ Converts an angular-velocity threshold (deg/s) to px/s using the linear per-pixel angle constant """
+        return threshold_deg / pixels_to_visual_angle(1, vd, ps, False)
+
 
 class IVTDetector(BaseDetector, IGlobalThresholdDetector):
     """
@@ -286,11 +310,11 @@ class IVTDetector(BaseDetector, IGlobalThresholdDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     """
 
     _ARTICLES = [
@@ -335,8 +359,9 @@ class IVTDetector(BaseDetector, IGlobalThresholdDetector):
             raise ValueError("Pixel size must be a positive finite number")
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
         px_velocities = calculate_velocities(x, y, t)
-        px_threshold = self._get_global_threshold(self.saccade_velocity_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
+        px_threshold = self._velocity_threshold_to_px(
+            self.saccade_velocity_threshold_deg, viewer_distance_cm, pixel_size_cm
+        )
         labels[(labels != EventLabelEnum.BLINK) & (px_velocities > px_threshold)] = EventLabelEnum.SACCADE
         labels[(labels != EventLabelEnum.BLINK) & (px_velocities <= px_threshold)] = EventLabelEnum.FIXATION
         self._metadata.update({
@@ -370,11 +395,11 @@ class IVVTDetector(IVTDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     :param smooth_pursuit_velocity_threshold: the threshold for angular velocity, in degrees per second, that separates
         smooth pursuit from fixations. Default is 26 degrees per-second, as used in Komogortsev & Karpov (2013).
     """
@@ -399,8 +424,10 @@ class IVVTDetector(IVTDetector):
             smooth_pursuit_velocity_threshold: float = _DEFAULT_SMOOTH_PURSUIT_VELOCITY_THRESHOLD,
     ):
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name, saccade_velocity_threshold)
-        if smooth_pursuit_velocity_threshold <= 0:
-            raise ValueError("Smooth pursuit velocity threshold must be positive")
+        if not np.isfinite(smooth_pursuit_velocity_threshold) or smooth_pursuit_velocity_threshold <= 0:
+            raise ValueError("Smooth pursuit velocity threshold must be a positive finite number")
+        if smooth_pursuit_velocity_threshold >= saccade_velocity_threshold:
+            raise ValueError("Smooth pursuit velocity threshold must be strictly below saccade velocity threshold")
         self._smooth_pursuit_velocity_threshold = smooth_pursuit_velocity_threshold
 
     @classmethod
@@ -422,8 +449,9 @@ class IVVTDetector(IVTDetector):
         labels = super()._detect_impl(t, x, y, labels, viewer_distance_cm, pixel_size_cm)
         labels[labels == EventLabelEnum.FIXATION] = EventLabelEnum.UNDEFINED  # reset fixation labels
         px_velocities = calculate_velocities(x, y, t)
-        px_threshold = self._get_global_threshold(self.smooth_pursuit_velocity_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
+        px_threshold = self._velocity_threshold_to_px(
+            self.smooth_pursuit_velocity_threshold_deg, viewer_distance_cm, pixel_size_cm
+        )
         labels[(labels == EventLabelEnum.UNDEFINED) & (px_velocities > px_threshold)] = EventLabelEnum.SMOOTH_PURSUIT
         labels[(labels == EventLabelEnum.UNDEFINED) & (px_velocities <= px_threshold)] = EventLabelEnum.FIXATION
         self._metadata.update({
@@ -450,12 +478,15 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
         single sample. Otherwise, label the current sample as saccade and start a new window in the next sample
     4. Repeat until the end of the gaze data
 
+    A window holds `window_size` valid samples and crosses the non-blink NaN samples between them. A blink ends
+    the window like a data edge, and each blink-free segment is processed as a separate trial.
+
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param dispersion_threshold: the threshold for dispersion, in degrees. Default is 0.5 DVA, as used in the original
-        paper by Salvucci and Goldberg (2000). In the  Andersson et al. (2016), the suggested threshold is 2.7 DVA.
+        paper by Salvucci and Goldberg (2000). In the  Andersson et al. (2017), the suggested threshold is 2.7 DVA.
     :param window_duration: the duration of the window in milliseconds. Default is the minimal fixation duration from
         the configuration file. The original Salvucci and Goldberg (2000) paper suggests a window duration of 100 ms.
     """
@@ -480,13 +511,13 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             window_duration: Optional[float] = None,
     ):
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name)
-        if dispersion_threshold <= 0:
-            raise ValueError("Dispersion threshold must be positive")
+        if not np.isfinite(dispersion_threshold) or dispersion_threshold <= 0:
+            raise ValueError("Dispersion threshold must be a positive finite number")
         self._dispersion_threshold = dispersion_threshold
-        # D-13: resolved here (not bound as a default value) so set_event_configurations reaches it - a class
-        # attribute default is evaluated once at class-definition time (same fix as C-26 in Event.py).
         if window_duration is None:
             window_duration = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.MIN_DURATION_STR]
+        if not np.isfinite(window_duration) or window_duration <= 0:
+            raise ValueError("Window duration must be a positive finite number")
         self._window_duration = window_duration
 
     @classmethod
@@ -506,42 +537,69 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
             pixel_size_cm: float,
     ) -> np.ndarray:
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
+        is_blink = labels == EventLabelEnum.BLINK
+        is_valid_xy = np.isfinite(x) & np.isfinite(y)
         ws = self._calculate_window_size_samples(t)
-        px_threshold = self._get_global_threshold(self.dispersion_threshold_deg, "px", viewer_distance_cm,
-                                                  pixel_size_cm)
-        start_idx, end_idx = 0, ws
-        is_fixation = False
-        while end_idx <= len(t):
-            dispersion = line_dispersion(x[start_idx:end_idx], y[start_idx:end_idx])
-            if dispersion < px_threshold:
-                # label all samples in the window as fixation and expand window to the right
-                is_fixation = True
-                labels[start_idx: end_idx] = EventLabelEnum.FIXATION
-                end_idx += 1
-            elif is_fixation:
-                # start new window in the end of the old one
-                start_idx = end_idx - 1
-                end_idx = start_idx + ws
-                is_fixation = False
-            else:
-                # label current sample as saccade and start new window in the next sample
-                labels[start_idx] = EventLabelEnum.SACCADE
-                start_idx += 1
-                end_idx += 1
-        if start_idx < len(t):
-            # the loop condition never evaluates a window ending exactly at len(t), so the trailing
-            # start_idx:len(t) samples would otherwise be left unlabeled - evaluate and label them the
-            # same way the loop body does instead of dropping them by omission.
-            dispersion = line_dispersion(x[start_idx:len(t)], y[start_idx:len(t)])
-            if dispersion < px_threshold:
-                labels[start_idx:len(t)] = EventLabelEnum.FIXATION
-            else:
-                labels[start_idx:len(t)] = EventLabelEnum.SACCADE
+        min_gap = self.min_event_samples
+        px_threshold = self._get_global_threshold(
+            self.dispersion_threshold_deg, "px", viewer_distance_cm, pixel_size_cm
+        )
+        n = len(t)
+        seg_start = 0
+        while seg_start < n:
+            if is_blink[seg_start]:
+                seg_start += 1
+                continue
+            _, seg_end = self._blink_bounds(is_blink, seg_start, n)
+            self._label_segment(x, y, is_valid_xy, labels, seg_start, seg_end, ws, min_gap, px_threshold)
+            seg_start = seg_end
+        labels[is_blink] = EventLabelEnum.BLINK
         self._metadata.update({
             f"{self.__DISPERSION_THRESHOLD_STR}_deg": self.dispersion_threshold_deg,
             f"{self.__DISPERSION_THRESHOLD_STR}_px": px_threshold,
         })
         return labels
+
+    @staticmethod
+    def _label_segment(
+            x: np.ndarray,
+            y: np.ndarray,
+            is_valid_xy: np.ndarray,
+            labels: np.ndarray,
+            seg_start: int,
+            seg_end: int,
+            ws: int,
+            min_gap: int,
+            px_threshold: float,
+    ) -> None:
+        """
+        Labels, in place, one blink-free segment `[seg_start, seg_end)` as if it were a whole trial. Windows hold `ws`
+        valid samples and cross the NaN samples between them. A fixation spans its first to last valid sample.
+        """
+        valid = seg_start + np.flatnonzero(is_valid_xy[seg_start:seg_end])
+        m = len(valid)
+        prev_fix_start: Optional[int] = None
+        prev_break: Optional[int] = None
+        k = 0
+        while k + ws <= m:
+            start, last = int(valid[k]), int(valid[k + ws - 1])
+            can_open = line_dispersion(x[start:last + 1], y[start:last + 1]) < px_threshold
+            if can_open and prev_fix_start is not None and (start - prev_break) < min_gap:
+                if line_dispersion(x[prev_fix_start:last + 1], y[prev_fix_start:last + 1]) >= px_threshold:
+                    can_open = False
+            if not can_open:
+                labels[start] = EventLabelEnum.SACCADE
+                k += 1
+                continue
+            end = k + ws
+            while end < m and line_dispersion(x[start:valid[end] + 1], y[start:valid[end] + 1]) < px_threshold:
+                end += 1
+            labels[start:int(valid[end - 1]) + 1] = EventLabelEnum.FIXATION
+            if end >= m:
+                return
+            prev_fix_start, prev_break = start, int(valid[end])
+            k = end
+        labels[valid[k:]] = EventLabelEnum.SACCADE
 
     @property
     def dispersion_threshold_deg(self) -> float:
@@ -554,9 +612,17 @@ class IDTDetector(BaseDetector, IGlobalThresholdDetector):
     def _calculate_window_size_samples(self, t: np.ndarray) -> int:
         ws = self._calc_num_samples(self.window_duration_ms, self.sr)
         if ws < 2:
-            raise ValueError(f"window_duration={ws}ms is too short for the given sampling_rate={self.sr}Hz")
-        if ws >= len(t):
-            raise ValueError(f"window_duration={ws}ms is too long for the given input data")
+            min_rate = 1000 * 1.5 / self.window_duration_ms
+            raise UnsupportedSamplingRateError(
+                f"{type(self).__name__} cannot run at {self.sr} Hz: window_duration_ms={self.window_duration_ms} gives "
+                f"a {ws}-sample window, but at least 2 samples are needed. Use data sampled at or above "
+                f"{min_rate:g} Hz or increase window_duration_ms."
+            )
+        if ws > len(t):
+            raise UnsupportedSamplingRateError(
+                f"{type(self).__name__} cannot run on {len(t)} samples at {self.sr} Hz: "
+                f"window_duration_ms={self.window_duration_ms} requires at least {ws} samples."
+            )
         return ws
 
 
@@ -584,19 +650,28 @@ class IDVTDetector(IDTDetector, IVTDetector):
     2. Identify saccades using the velocity-threshold algorithm:
         2.A. Calculate the angular velocity of the gaze data
         2.B. Identify saccade candidates as samples with angular velocity greater than the saccade threshold
-    3. The remaining samples have lower velocity than the saccade threshold, and higher dispersion than the fixation
-        threshold. These are classified as smooth pursuits.
+    3. Samples with a finite velocity not above the saccade threshold that lie outside an I-DT fixation are
+        classified as smooth pursuits.
+
+    As in I-DT, a window holds `window_size` valid samples and crosses non-blink NaN samples, and a blink ends the
+    window like a data edge.
+
+    Note: this deliberately deviates from a definition of smooth pursuit as neither fixation nor saccade. Samples
+    without a finite velocity (e.g., the first sample, or samples next to missing data) can be neither confirmed as slow
+    nor as fast, so under that definition they would be labelled as smooth pursuit. Missing data must not become a real
+    event label, so smooth pursuit is an explicit condition: a non-fixation sample whose velocity is known to be at or
+    below the saccade threshold.
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param saccade_velocity_threshold: the threshold for angular velocity, in degrees per second. Default is 45 degrees
         per-second, as suggested in the paper "One algorithm to rule them all? An evaluation and discussion of ten eye
-        movement event-detection algorithms" (2016), Andersson et al.
+        movement event-detection algorithms" (2017), Andersson et al.
     :param dispersion_threshold: the threshold for dispersion, in degrees. Default is 0.5 DVA (inherited from
         IDTDetector); the original I-DVT paper by Komogortsev & Karpov (2013) suggests 2.0 DVA, and
-        Andersson et al. (2016) suggest 2.7 DVA.
+        Andersson et al. (2017) suggest 2.7 DVA.
     :param window_duration: the duration of the window in milliseconds. Default is the minimal fixation duration from
         the configuration file. The original Komogortsev & Karpov (2013) paper suggest a threshold of 110-150 ms.
     """
@@ -625,13 +700,15 @@ class IDVTDetector(IDTDetector, IVTDetector):
         # saccade_velocity_threshold was passed here until it got overwritten below - fragile, and needed
         # duplicated validation to paper over it. Setting every attribute directly removes that dependency.
         BaseDetector.__init__(self, missing_value, min_event_duration, pad_blinks_ms, name)
-        if dispersion_threshold <= 0:
-            raise ValueError("Dispersion threshold must be positive")
+        if not np.isfinite(dispersion_threshold) or dispersion_threshold <= 0:
+            raise ValueError("Dispersion threshold must be a positive finite number")
         self._dispersion_threshold = dispersion_threshold
         # D-13-style live resolution (was bound to IDTDetector._DEFAULT_WINDOW_DURATION, frozen at
         # class-definition time; now reads the same live config IDTDetector itself resolves to).
         if window_duration is None:
             window_duration = cnfg.EVENT_MAPPING[EventLabelEnum.FIXATION][cnst.MIN_DURATION_STR]
+        if not np.isfinite(window_duration) or window_duration <= 0:
+            raise ValueError("Window duration must be a positive finite number")
         self._window_duration = window_duration
         if saccade_velocity_threshold <= 0:
             raise ValueError("Saccade velocity threshold must be positive")
@@ -661,7 +738,7 @@ class IDVTDetector(IDTDetector, IVTDetector):
             self, t, x, y, labels, viewer_distance_cm, pixel_size_cm
         )
         is_saccade = (ivt_labels == EventLabelEnum.SACCADE) & ~is_fixation
-        is_smooth_pursuit = ~is_fixation & ~is_saccade
+        is_smooth_pursuit = ~is_fixation & (ivt_labels == EventLabelEnum.FIXATION)
 
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
         labels[(labels == EventLabelEnum.UNDEFINED) & is_fixation] = EventLabelEnum.FIXATION
@@ -689,13 +766,14 @@ class EngbertDetector(BaseDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param lambda_param: the multiplication coefficient used for calculating saccade threshold. Default is 5, as
         suggested in the original paper by Engbert & Mergethaler (2006) (note Engbert & Klielgl 2003 use lambda=6).
-    :param deriv_window_size: number of samples (including the middle sample) used to calculate the velocity, meaning
-        the velocity at time t is the difference between the sum of the `ws//2` samples after and before t, divided by
-        the window size. Default is 5, as suggested in the original paper
+    :param deriv_window_size: number of samples (including the middle sample) used to calculate the velocity, an odd
+        integer ws = 2k + 1 >= 3. The velocity at sample n is sr / (k * (k + 1)) * sum_{j=1..k}(x[n+j] - x[n-j]).
+        Default is 5, for which this is the formula of Engbert & Kliegl (2003): sr / 6 * (x[n+2] + x[n+1] - x[n-1] -
+        x[n-2]). Even or smaller windows raise a ValueError.
     """
 
     _ARTICLES = [
@@ -723,9 +801,8 @@ class EngbertDetector(BaseDetector):
         self._lambda_param = lambda_param
         if self._lambda_param <= 0:
             raise ValueError("Lambda parameter must be positive")
-        self._deriv_window_size = deriv_window_size
-        if self._deriv_window_size <= 0:
-            raise ValueError("Derivation window size must be positive")
+        self._validate_window_size(deriv_window_size)
+        self._deriv_window_size = int(deriv_window_size)
 
     @classmethod
     def get_default_params(cls) -> Dict[str, float]:
@@ -770,38 +847,39 @@ class EngbertDetector(BaseDetector):
             arr: np.ndarray, sr: float, window_size: int
     ) -> np.ndarray:
         """
-        Calculates the velocity (px/sec) along a single axis, based on the algorithm described in the original paper:
-        1. Sum values in a window of size window_size//2, *before* the current sample:
-            sum_before = arr(t-1) + arr(t-2) + ... + arr(t-ws//2)
-        2. Sum values in a window of size window_size//2, *after* the current sample:
-            sum_after = arr(t+1) + arr(t+2) + ... + arr(t+ws//2)
-        3. Calculate the difference of the signal at the current sample:
-            diff = sum_after - sum_before
-        4. Calculate the velocity as the difference multiplied by sampling rate and divided by the window size:
-            velocity = diff * sr / ws
-        5. The first and last ws//2 samples are filled with np.NaN
+        Calculates the velocity (px/sec) along a single axis, using the moving-average estimator of Engbert & Kliegl
+        (2003), generalized to any odd window size ws = 2k + 1:
+            v[n] = sr / (k * (k + 1)) * sum_{j=1..k} (x[n+j] - x[n-j])
+        For the default ws = 5 (k = 2) this is the published formula: v[n] = sr / 6 * (x[n+2] + x[n+1] - x[n-1] - x[n-2]).
+        The first and last k samples are filled with np.nan. A NaN stays local to the windows that include it.
 
         :param arr: the array of values to calculate the velocity for
         :param sr: the sampling rate
-        :param window_size: the window size
+        :param window_size: the window size, an odd integer of at least 3
 
         :return: velocity array
         """
         assert sr > 0 and np.isfinite(sr), "Sampling rate must be a positive finite number"
-        assert window_size > 0, "Window size must be positive"
-        half_ws = window_size // 2 if window_size % 2 == 0 else window_size // 2 + 1
+        EngbertDetector._validate_window_size(window_size)
+        k = (int(window_size) - 1) // 2  # python int: numpy unsigned ints would overflow k * (k + 1)
         velocities = np.full_like(arr, np.nan, dtype=float)
-        # D-18: vectorized via a sliding-window sum instead of a per-sample Python loop. Each window's sum must
-        # stay local (NaN in one window shouldn't poison unrelated windows), which rules out a global cumsum -
-        # `sliding_window_view(...).sum(axis=-1)` runs the exact same per-window `np.sum` as the original loop,
-        # just batched, so it reproduces the original NaN placement and float rounding exactly (verified directly).
-        if len(arr) > 2 * half_ws:
-            window_sums = np.lib.stride_tricks.sliding_window_view(arr, half_ws).sum(axis=-1)
-            idx = np.arange(half_ws, len(arr) - half_ws)
-            sum_before = window_sums[idx - half_ws]
-            sum_after = window_sums[idx + 1]
-            velocities[idx] = (sum_after - sum_before) * sr / window_size
+        if len(arr) <= 2 * k:
+            return velocities
+        m = len(arr) - 2 * k
+        total = arr[2 * k:2 * k + m]
+        for j in range(k - 1, 0, -1):
+            total = total + arr[k + j:k + j + m]
+        for j in range(1, k + 1):
+            total = total - arr[k - j:k - j + m]
+        velocities[k:k + m] = (sr / (k * (k + 1))) * total
         return velocities
+
+    @staticmethod
+    def _validate_window_size(window_size: int) -> None:
+        if isinstance(window_size, bool) or not isinstance(window_size, (int, np.integer)):
+            raise ValueError(f"Derivation window size must be an integer, not `{window_size}`")
+        if window_size < 3 or window_size % 2 == 0:
+            raise ValueError(f"Derivation window size must be an odd integer of at least 3, not `{window_size}`")
 
     @staticmethod
     def _median_standard_deviation(arr) -> float:
@@ -815,7 +893,9 @@ class EngbertDetector(BaseDetector):
         return float(np.nanmax([sd, 1e-10]))  # avoid division by zero in case of no variance
 
     @override
-    def _reshape_vectors(self, t: np.ndarray, x: np.ndarray, y: np.ndarray) -> (np.ndarray, np.ndarray, np.ndarray):
+    def _reshape_vectors(
+            self, t: np.ndarray, x: np.ndarray, y: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         t, x, y = super()._reshape_vectors(t, x, y)
         if len(x) < 2 * self.deriv_window_size:
             raise ValueError(f"Derivation window ({self.deriv_window_size} samples) is too long for the given data")
@@ -839,17 +919,22 @@ class NHDetector(BaseDetector):
         3. Saccade Detection:
             3a. Detect velocity peaks
             3b. Detect saccade onset and offset surrounding each peak
-            3c. Ignore saccades that are too short
+            3c. Use `min_saccade_duration` to size the Savitzky-Golay filter window and trim fixation edges during
+                adaptive threshold estimation (post-detection minimum event duration is enforced by `BaseDetector`)
         4. PSO (Glissade) Detection:
             4a. Detect samples with velocity exceeding the PSO threshold, that shortly follow a saccade offset
             4b. Find PSO offset
         5. Fixation Detection:
             5a. Detect samples that are not part of a saccade, PSO or noise
-            5b. Ignore fixations that are too short
+            5b. Ignore fixations shorter than `min_fixation_duration`
+
+    Note: Saccade and PSO boundary searches look for strict local velocity minima (`v[i] < v[i - 1]` and
+    `v[i] < v[i + 1]`), assuming continuous noisy eye-tracking recordings rather than noiseless zero-variance
+    synthetic plateaus.
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param filter_duration_ms: Savitzky-Golay filter's duration (ms)
     :param filter_polyorder: Savitzky-Golay filter's polynomial order
@@ -927,7 +1012,7 @@ class NHDetector(BaseDetector):
             given that the PSO's max velocity is still lower than the preceding saccade's max velocity
         :param missing_value: the value that indicates missing data in the gaze data, default is np.NaN
         :param min_event_duration: minimum duration of a gaze event (ms) default is 5 ms
-        :param pad_blinks_ms: padding duration for blinks (ms), default is 0 ms
+        :param pad_blinks_ms: padding duration for blinks (ms), default is 0 ms Called pad_blinks_time in create_detector.
         """
         super().__init__(missing_value, min_event_duration, pad_blinks_ms, name)
         # D-13: each resolved here (not bound as a default value) so set_event_configurations reaches it - a
@@ -952,15 +1037,15 @@ class NHDetector(BaseDetector):
         self._saccade_max_acceleration = saccade_max_acceleration
         if self._saccade_max_acceleration <= 0:
             raise ValueError("Saccade max acceleration must be positive")
-        self._min_saccade_duration = max(min_saccade_duration, self._min_event_duration)
-        if self._min_saccade_duration < 0:
+        if not np.isfinite(min_saccade_duration) or min_saccade_duration < 0:
             raise ValueError("Minimum saccade duration must be non-negative")
-        self._min_fixation_duration = max(min_fixation_duration, self._min_event_duration)
-        if self._min_fixation_duration < 0:
+        self._min_saccade_duration = max(min_saccade_duration, self._min_event_duration)
+        if not np.isfinite(min_fixation_duration) or min_fixation_duration < 0:
             raise ValueError("Minimum fixation duration must be non-negative")
-        self._max_pso_duration = max(max_pso_duration, self._min_event_duration)
-        if self._max_pso_duration < 0:
+        self._min_fixation_duration = max(min_fixation_duration, self._min_event_duration)
+        if not np.isfinite(max_pso_duration) or max_pso_duration < 0:
             raise ValueError("Maximum PSO duration must be non-negative")
+        self._max_pso_duration = max(max_pso_duration, self._min_event_duration)
         self._alpha_param = alpha_param
         if not 0 <= self._alpha_param <= 1:
             raise ValueError("Alpha parameter must be between 0 and 1")
@@ -1005,23 +1090,28 @@ class NHDetector(BaseDetector):
 
         # detect start & end indices of saccades and PSOs:
         peak_threshold, onset_threshold = self._calculate_saccade_thresholds(v_copy)  # PT, OnT velocity thresholds
+        is_blink = np.asarray(labels) == EventLabelEnum.BLINK
         saccades_info = self._extract_saccade_info(
-            v_copy, peak_threshold, onset_threshold
+            v_copy, peak_threshold, onset_threshold, is_blink=is_blink
         )  # saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
-        psos_info = self._detect_psos(v_copy, saccades_info)  # saccade id -> (start_idx, end_idx, pso_type)
+        psos_info = self._detect_psos(v_copy, saccades_info, is_blink=is_blink)  # saccade id -> (start, end, type)
 
         # save and return results
         labels = self._classify_samples(
-            labels, is_noise, saccades_info, psos_info, self._allow_high_psos
+            labels, is_noise, saccades_info, psos_info, self._allow_high_psos, is_nan_velocity=np.isnan(v)
         )
+        min_fix_samples = self.min_fixation_samples
+        for chunk in get_chunk_indices(labels):
+            if labels[chunk[0]] == EventLabelEnum.FIXATION and len(chunk) < min_fix_samples:
+                labels[chunk] = EventLabelEnum.UNDEFINED
         self._metadata.update({
             f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_deg": peak_threshold,
-            f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_px": visual_angle_to_pixels(
-                peak_threshold, viewer_distance_cm, pixel_size_cm, use_radians=False, keep_sign=False
+            f"{self.__SACCADE_PEAK_VELOCITY_THRESHOLD_STR}_px": IGlobalThresholdDetector._velocity_threshold_to_px(
+                peak_threshold, viewer_distance_cm, pixel_size_cm
             ),
             f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_deg": onset_threshold,
-            f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_px": visual_angle_to_pixels(
-                onset_threshold, viewer_distance_cm, pixel_size_cm, use_radians=False, keep_sign=False
+            f"{self.__SACCADE_ONSET_VELOCITY_THRESHOLD_STR}_px": IGlobalThresholdDetector._velocity_threshold_to_px(
+                onset_threshold, viewer_distance_cm, pixel_size_cm
             ),
         })
         return labels
@@ -1062,6 +1152,21 @@ class NHDetector(BaseDetector):
     def min_fixation_samples(self) -> int:
         return self._calc_num_samples(self._min_fixation_duration, self.sr)
 
+    def _check_sampling_rate(self) -> None:
+        """
+        The Savitzky-Golay window (`filter_duration_ms` in samples) must exceed `filter_polyorder`; this is checked on
+        the window before it is rounded up to an odd length, since rounding up would make low rates look usable.
+        """
+        ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
+        if ws <= self.filter_polyorder:
+            min_rate = 1000 * (self.filter_polyorder + 0.5) / self.filter_duration_ms
+            raise UnsupportedSamplingRateError(
+                f"NHDetector cannot run at {self.sr} Hz: filter_duration_ms={self.filter_duration_ms} gives a "
+                f"{ws}-sample Savitzky-Golay window, which must exceed filter_polyorder={self.filter_polyorder}. "
+                f"Use data sampled above {min_rate:g} Hz (as estimated from the timestamps, rounded to 0.1 Hz) or "
+                f"increase filter_duration_ms."
+            )
+
     def _velocities_and_accelerations(self, x: np.ndarray, y: np.ndarray, vd, ps) -> (np.ndarray, np.ndarray):
         """
         Calculates the 1st and 2nd derivatives of the gaze data, using the Savitzky-Golay filter. Then calculates the
@@ -1075,29 +1180,27 @@ class NHDetector(BaseDetector):
             - https://stackoverflow.com/q/56168730/8543025
             - https://github.com/scipy/scipy/issues/9910
 
+        The Savitzky-Golay window is the sample count nearest to `filter_duration_ms`, rounded up to an odd number.
+
         :param x: 1D array of x coordinates
         :param y: 1D array of y coordinates
         :return: angular velocity and acceleration of each point
         """
         px_to_deg_constant = pixels_to_visual_angle(1, vd, ps, False)
         ws = self._calc_num_samples(self.filter_duration_ms, self.sr)
-        if ws <= self.filter_polyorder:
-            # D-6: growing `ws` here (and forcing it odd, since scipy accepts even windows but computes a
-            # genuinely different result) would change NHDetector's output at the article's actual sampling
-            # rates (500/300/200 Hz all yield an even `ws` with the default filter duration) - confirmed via
-            # direct testing, not assumed. Left as a hard failure rather than silently adjusted; the low-rate
-            # fix belongs with D-1/D-2/D-16 in a single article-impact-reviewed pass, not this one.
-            raise RuntimeError(
-                f"Cannot compute {self.filter_polyorder}-order Savitzky-Golay filter with window of duration "
-                f"{ws} samples and sampling rate of {self.sr}Hz"
-            )
+        if ws % 2 == 0:
+            ws += 1  # scipy accepts even windows but they are not centered
+        try:
+            dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
+            dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
+            ddx = savgol_filter(x, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
+            ddy = savgol_filter(y, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
+        except ValueError as err:
+            raise_if_edge_nan(err, "NHDetector", x, y, ws)  # names the trial-edge NaN crash of newer scipy (#35)
+            raise
         # calculate angular velocity (deg/s): v = sqrt((x')^2 + (y')^2) * pixel-to-angle-constant:
-        dx = savgol_filter(x, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
-        dy = savgol_filter(y, ws, self._filter_polyorder, deriv=1, delta=1/self.sr)
         v = np.sqrt(dx ** 2 + dy ** 2) * px_to_deg_constant
         # calculate angular acceleration (deg/s^2): a = sqrt((x'')^2 + (y'')^2) * pixel-to-angle-constant:
-        ddx = savgol_filter(x, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
-        ddy = savgol_filter(y, ws, self._filter_polyorder, deriv=2, delta=1/self.sr)
         a = np.sqrt(ddx ** 2 + ddy ** 2) * px_to_deg_constant
         return v, a
 
@@ -1127,13 +1230,14 @@ class NHDetector(BaseDetector):
     def _calculate_saccade_thresholds(self, v: np.ndarray, max_iters: int = 100) -> (float, float):
         """
         Calculates the threshold velocities for saccade peaks (PT) and saccade onsets (OnT):
-        1. Initialize PT as the maximal value (in range 75-300 deg/s) that has at least one sample with higher velocity.
+        1. Initialize PT as the maximal value (in range 75-300 deg/s) that has at least one sample with higher velocity
+            (the median of the range if no value qualifies).
         2. Iteratively update PT until convergence:
             a. Find samples with velocity below PT.
             b. If enforce_min_dur is True:
                 - ignore samples that aren't part of a chunk of length >= min_fixation_samples.
-                - chunks of sufficient length are shortened by min_saccade_samples // 3 samples at each edge, to avoid
-                    contamination from saccades.
+                - chunks of sufficient length are shortened at each edge by min_saccade_duration // 3 in samples, at
+                    least 1, to avoid contamination from saccades.
             c. Calculate mean & std of velocity below PT.
             d. Update PT = mean + 6 * std
         3. After convergence, calculate OnT as the mean velocity of samples below PT + 3 * std of velocity below PT.
@@ -1148,12 +1252,13 @@ class NHDetector(BaseDetector):
         # find the starting PT value, by making sure there are at least 1 peak with higher velocity
         start_pt_options = np.arange(300, 74, -25)
         is_v_above_pt = (v > start_pt_options[:, np.newaxis]).any(axis=1)
-        pt = start_pt_options[np.argmin(is_v_above_pt)] if any(is_v_above_pt) else np.median(start_pt_options)
+        pt = start_pt_options[np.argmax(is_v_above_pt)] if any(is_v_above_pt) else np.median(start_pt_options)
         # iteratively update PT value until convergence
         pt_prev = 0
         is_below_pt = v <= pt
         min_chunk_size = self.min_fixation_samples
-        num_edge_sample_to_drop = self._calc_num_samples(self._min_saccade_duration // 3, self.sr)
+        # at least 1: with 0 (sr <= 166.6 Hz at the defaults) saccade flanks stay in the estimate and PT runs away
+        num_edge_sample_to_drop = max(1, self._calc_num_samples(self._min_saccade_duration // 3, self.sr))
         while abs(pt - pt_prev) > 1 and max_iters > 0:
             pt_prev = pt
             max_iters -= 1
@@ -1163,10 +1268,8 @@ class NHDetector(BaseDetector):
                 chunks_below_pt = [
                     ch for ch in get_chunk_indices(is_below_pt) if  is_below_pt[ch[0]] and len(ch) >= min_chunk_size
                 ]
-                # drop samples at the edges of each chunk to avoid contamination from saccades (D-1: at low
-                # sampling rates num_edge_sample_to_drop can be 0, which would otherwise empty every chunk):
-                if num_edge_sample_to_drop > 0:
-                    chunks_below_pt = [ch[num_edge_sample_to_drop: -num_edge_sample_to_drop] for ch in chunks_below_pt]
+                # drop samples at the edges of each chunk to avoid contamination from saccades:
+                chunks_below_pt = [ch[num_edge_sample_to_drop: -num_edge_sample_to_drop] for ch in chunks_below_pt]
                 if len(chunks_below_pt) > 0:
                     # concatenate the chunks to get the final boolean array:
                     is_below_pt = np.concatenate(chunks_below_pt)
@@ -1181,20 +1284,28 @@ class NHDetector(BaseDetector):
         return pt, ont
 
     def _extract_saccade_info(
-            self, v: np.ndarray, pt: float, ont: float, min_peak_samples: int = 2
+            self, v: np.ndarray, pt: float, ont: float, min_peak_samples: int = 2,
+            is_blink: Optional[np.ndarray] = None,
     ) -> Dict[int, Tuple[int, int, int, float]]:
         """
         Detects saccades in the gaze data based on the angular velocity:
         1. Detect samples with velocity exceeding the saccade peak threshold (PT)
-        2. Find the 1st sample preceding each peak with velocity below the onset threshold (OnT) and is a local minimum
-        3. Find the 1st sample following each peak with velocity below the offset threshold (OfT) and is a local minimum
+        2. Find the 1st sample preceding each peak with velocity below the onset threshold (OnT) and is a local minimum.
+           If the search reaches the start of the data without one, the onset is sample 0 (trial-start saccade).
+        3. Find the 1st sample following each peak with velocity below the offset threshold (OfT) and is a local minimum.
+           If the search reaches the end of the data without one, the offset is len(v), so with the end-exclusive span
+           the last sample is a saccade sample (trial-end saccade).
+           A blink stops either search like a data edge does: the onset is the first sample after the blink, and the
+           offset is the blink's first sample (end-exclusive). Other NaN samples are crossed.
         4. Match each saccade peak-idx with its onset-idx, offset-idx and offset-threshold-velocity
 
         :param v: angular velocity of the gaze data
         :param pt: saccades' peak threshold velocity
         :param ont: saccades' onset threshold velocity
         :param min_peak_samples: minimum number of samples for a peak to be considered a saccade, otherwise ignored
-        :return: dict mapping saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
+        :param is_blink: boolean array marking blink samples, which bound the onset and offset searches (optional)
+        :return: dict mapping saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity); offset-idx
+            is end-exclusive and can equal len(v) for a saccade cut off by the end of the data
         """
         is_above_pt = v > pt
         chunks_above_pt = [     # assume very short peaks are noise
@@ -1202,42 +1313,52 @@ class NHDetector(BaseDetector):
         ]
         # each chunk is a possible saccade, find the onset and offset of each saccade
         saccades_info = {}  # saccade_id -> (start_idx, peak_idx, end_idx, offset_threshold)
-        for i, chunk in enumerate(chunks_above_pt):
+        for chunk in chunks_above_pt:
             peak_idx: int = int(chunk[0])
             # find the onset of the saccade: the 1st local minimum preceding the peak with v<=OnT
-            # D-8: skipping saccades whose onset search falls back to index 0 (unverified, not a real local
-            # minimum) would change which saccades NHDetector emits for any trial where a real saccade's
-            # onset search legitimately runs to the start of the recording - can't rule that out for the
-            # article's actual trials without the real data, so left as-is pending the same review as D-2/D-16.
-            onset_idx = self.__find_local_minimum_index(v, peak_idx, ont, move_back=True)
+            first_idx, _ = self._blink_bounds(is_blink, peak_idx, len(v))
+            onset_idx = self._find_local_minimum_index(v[first_idx:], peak_idx - first_idx, ont, move_back=True)
+            # no minimum before the data start or a blink: the saccade starts at that boundary
+            onset_idx = first_idx if onset_idx is None else onset_idx + first_idx
             # calculate the offset threshold: OfT = a * OnT + b * OtT
             # note the locally adaptive term: OtT = mean(v) + 3 * std(v) for the min_fixation_samples before the onset
             window_start_idx = max(0, onset_idx - self.min_fixation_samples)
             window_vel = v[window_start_idx: onset_idx]
-            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel)
+            ott = np.nanmean(window_vel) + 3 * np.nanstd(window_vel) if np.isfinite(window_vel).any() else np.nan
             if np.isfinite(ott) and ott < pt:
                 offset_threshold = self.alpha * ont + self.beta * ott
             else:
                 offset_threshold = ont
             # save saccade info
             last_peak_idx: int = int(chunk[-1])
-            offset_idx = self.__find_local_minimum_index(v, last_peak_idx, offset_threshold, move_back=False)
-            saccades_info[i] = (onset_idx, peak_idx, offset_idx, offset_threshold)
+            _, end_bound_idx = self._blink_bounds(is_blink, last_peak_idx, len(v))
+            offset_idx = self._find_local_minimum_index(
+                v[:end_bound_idx], last_peak_idx, offset_threshold, move_back=False
+            )
+            if offset_idx is None:
+                offset_idx = end_bound_idx  # data end or blink start: end-exclusive, so the last sample before it is in
+            # keyed by the number of saccades kept, so keys stay contiguous (_detect_psos indexes them 0..N-1)
+            saccades_info[len(saccades_info)] = (onset_idx, peak_idx, offset_idx, offset_threshold)
         return saccades_info
 
     def _detect_psos(
-            self, v: np.ndarray, saccade_info: Dict[int, Tuple[int, int, int, float]]
+            self, v: np.ndarray, saccade_info: Dict[int, Tuple[int, int, int, float]],
+            is_blink: Optional[np.ndarray] = None,
     ) -> Dict[int, Tuple[int, int, bool]]:
         """
         Detects PSOs in the gaze data based on the angular velocity:
         1. Determine what velocity threshold to use for PSO detection (depending on value of self._detect_high_psos)
         2. Check if a window of length min fixation duration, succeeding each saccade, has samples above AND below the
               threshold. If so, there is a PSO.
-        3. Identify the end of the PSO - the first local velocity-minimum after the last sample above the threshold
+        3. Identify the end of the PSO - the first local velocity-minimum below the threshold after the last sample
+              above it (D-31). If the data ends before such a minimum, the PSO ends at its last sample above it.
+              A saccade whose offset is len(v) (cut off by the trial end) has an empty post-saccade window: no PSO.
+              A blink stops the search: the PSO then ends at the blink's first sample (end-exclusive).
         4. Ignore PSOs with amplitude exceeding the preceding saccade
 
         :param v: angular velocity of the gaze data
         :param saccade_info: dictionary of saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
+        :param is_blink: boolean array marking blink samples, which bound the PSO-end search (optional)
         :return: dict matching saccade id with PSO start-idx, end-idx and PSO type (high or low)
         """
         max_pso_samples = self._calc_num_samples(self._max_pso_duration, self.sr)
@@ -1249,52 +1370,54 @@ class NHDetector(BaseDetector):
         saccade_peak_idxs = np.array([info[1][1] for info in saccade_info_list])
         saccade_offset_idxs = np.array([info[1][2] for info in saccade_info_list])
 
-        # find PSO start & end idxs after each saccade
+        # find PSO start & end idxs after each saccade (end-exclusive [start_idx, end_idx), matching saccade_info)
         sac_id = 0
         while sac_id < len(saccade_info):
             sac_onset_idx, sac_peak_idx, sac_offset_idx, sac_offset_threshold = saccade_info[sac_id]
-            # if a window succeeding a saccade has samples above AND below the offset threshold, there is a PSO
-            start_idx, end_idx = 1 + sac_offset_idx, min([1 + sac_offset_idx + self.min_fixation_samples, len(v)])
-            window = v[start_idx: end_idx]
+            _, window_bound_idx = self._blink_bounds(is_blink, sac_offset_idx, len(v))
+            start_idx = sac_offset_idx
+            window_end_idx = min(sac_offset_idx + self.min_fixation_samples, window_bound_idx)
+            window = v[start_idx:window_end_idx]
             is_above, is_below = window > sac_offset_threshold, window < sac_offset_threshold
             if not (any(is_above) and any(is_below)):
-                # no PSO for this saccade
                 sac_id += 1
                 continue
 
-            # if the window contains samples with velocity above saccades' peak threshold, but below the preceding
-            # saccade's max velocity, it is considered "high" PSO and contains saccade peaks
-            end_idx = start_idx + np.where(is_above)[0][-1]
+            last_above_idx = int(start_idx + np.where(is_above)[0][-1])
+            search_from_idx = last_above_idx
             is_high_pso = False
-            is_peak_in_window = [start_idx <= p_idx < end_idx for p_idx in saccade_peak_idxs]
+            is_peak_in_window = [start_idx <= p_idx <= last_above_idx for p_idx in saccade_peak_idxs]
             if any(is_peak_in_window):
-                last_peak = np.where(is_peak_in_window)[0][-1]
-                last_offset_idx = saccade_offset_idxs[last_peak]
-                # D-7: switching .max() to np.nanmax() here changes the outcome whenever either window
-                # contains NaN (v_copy is the denoised array, so noise-masked samples can fall inside a
-                # saccade/PSO-adjacent window) - confirmed via direct testing this is not a no-op, so it
-                # needs the same article-impact review as the rest of the NH cluster, not a quick fix here.
-                if v[start_idx: last_offset_idx].max() < v[sac_onset_idx: sac_offset_idx].max():
-                    # only allow high PSO if its max velocity is below the previous saccade's max velocity
-                    is_high_pso = True
-                    end_idx = max([end_idx, last_offset_idx])
+                last_peak = int(np.where(is_peak_in_window)[0][-1])
+                last_offset_idx = int(saccade_offset_idxs[last_peak])
+                left_window = v[start_idx:last_offset_idx]
+                right_window = v[sac_onset_idx:sac_offset_idx]
+                if np.any(~np.isnan(left_window)) and np.any(~np.isnan(right_window)):
+                    if np.nanmax(left_window) < np.nanmax(right_window):
+                        is_high_pso = True
+                        search_from_idx = max(last_above_idx, last_offset_idx - 1)
 
-            # move forward from the last sample above the threshold to find the first local minimum
-            window = v[end_idx: len(v)]
-            min_idx_in_window = self.__find_local_minimum_index(window, 0, sac_offset_threshold, move_back=False)
-            end_idx += min_idx_in_window
+            _, end_bound_idx = self._blink_bounds(is_blink, search_from_idx, len(v))
+            min_idx = self._find_local_minimum_index(
+                v[:end_bound_idx], search_from_idx, sac_offset_threshold, move_back=False
+            )
+            if min_idx is not None:
+                end_idx = min_idx
+            elif end_bound_idx < len(v):
+                end_idx = end_bound_idx
+            else:
+                end_idx = min(len(v), search_from_idx + 1)
             if end_idx - start_idx > max_pso_samples:
-                # PSO is too long, ignore it
                 sac_id += 1
                 continue
 
-            # save PSO info
             pso_info[sac_id] = (start_idx, end_idx, is_high_pso)
 
-            # move to the next saccade
-            next_sac_idx = np.where(saccade_onset_idxs > end_idx)[0]
+            next_sac_idx = np.where(
+                (np.arange(len(saccade_onset_idxs)) > sac_id) & (saccade_onset_idxs >= end_idx)
+            )[0]
             if len(next_sac_idx):
-                sac_id = next_sac_idx[0]
+                sac_id = int(next_sac_idx[0])
             else:
                 break
         return pso_info
@@ -1306,10 +1429,13 @@ class NHDetector(BaseDetector):
             saccade_info: Dict[int, Tuple[int, int, int, float]],
             pso_info: Dict[int, Tuple[int, int, bool]],
             allow_high_psos: bool,
+            is_nan_velocity: Optional[np.ndarray] = None,
     ) -> (np.ndarray, np.ndarray):
         """
         Classifies each sample as either noise, saccade, PSO, fixation or blink. Samples that are not classified as
-        noise, blink, saccade or PSO are considered fixations.
+        noise, blink, saccade or PSO are considered fixations, except samples whose velocity is NaN (missing gaze, or
+        valid gaze next to missing samples or the data edge, where the filter cannot compute a velocity): those keep
+        their incoming label (UNDEFINED) unless a saccade or PSO spans them.
 
         If we allow high PSOs we override the saccade classification when a high PSO was also detected (i.e. we consider
         a saccade immediately following a previous saccade as high-PSO).
@@ -1319,41 +1445,49 @@ class NHDetector(BaseDetector):
         :param is_noise: boolean array indicating noise samples
         :param saccade_info: dict of saccade id -> (onset-idx, peak-idx, offset-idx, offset-threshold-velocity)
         :param pso_info: dict of saccade -> (PSO start-idx, PSO end-idx and PSO type (high or low))
+        :param is_nan_velocity: boolean array of samples with NaN velocity (default: None, i.e. none)
         :return: array of classified samples
         """
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
+        if is_nan_velocity is None:
+            is_nan_velocity = np.zeros(len(labels), dtype=bool)
+        is_blinks = labels == EventLabelEnum.BLINK  # snapshot before the writes: blinks are never overwritten
         for val in saccade_info.values():
             onset_idx, _, offset_idx, _ = val
-            labels[onset_idx: offset_idx] = EventLabelEnum.SACCADE
+            span = np.arange(onset_idx, offset_idx)
+            labels[span[~is_blinks[span]]] = EventLabelEnum.SACCADE
         for val in pso_info.values():
             start_idx, end_idx, is_high = val
             if is_high and not allow_high_psos:
                 # high PSO are essentially saccades that immediately follow a previous saccade
                 continue
-            labels[start_idx: end_idx] = EventLabelEnum.PSO
+            span = np.arange(start_idx, end_idx)
+            labels[span[~is_blinks[span]]] = EventLabelEnum.PSO
 
-        is_blinks = labels == EventLabelEnum.BLINK
         is_saccade = labels == EventLabelEnum.SACCADE
         is_pso = labels == EventLabelEnum.PSO
-        labels[~(is_noise | is_saccade | is_pso | is_blinks)] = EventLabelEnum.FIXATION
+        labels[~(is_noise | is_saccade | is_pso | is_blinks | is_nan_velocity)] = EventLabelEnum.FIXATION
         return labels
 
     @staticmethod
-    def __find_local_minimum_index(arr: np.ndarray, idx: int, min_thresh=np.inf, move_back=False) -> int:
+    def _find_local_minimum_index(
+            arr: np.ndarray, idx: int, min_thresh=np.inf, move_back: bool = False
+    ) -> Optional[int]:
         """
         Finds a local minimum in the array (an element that is smaller than its neighbors) starting from the given index.
         :param arr: the array to search in
         :param idx: the starting index
         :param min_thresh: the minimum value for a local minimum    (default: infinity)
         :param move_back: whether to move back or forward from the starting index   (default: False)
-        :return: the index of the local minimum
+        :return: the index of the local minimum, or None if the search reaches the array edge without finding one
+            (the edge samples themselves are never tested)
         """
         while 0 < idx < len(arr) - 1:
             if arr[idx] < min_thresh and arr[idx] < arr[idx + 1] and arr[idx] < arr[idx - 1]:
                 # idx is a local minimum
                 return idx
             idx = idx - 1 if move_back else idx + 1
-        return idx
+        return None
 
 
 class REMoDNaVDetector(BaseDetector):
@@ -1375,13 +1509,14 @@ class REMoDNaVDetector(BaseDetector):
 
     :param missing_value: the value that indicates missing data in the gaze data.
     :param min_event_duration: the minimum duration of a gaze event, in milliseconds.
-    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds.
+    :param pad_blinks_ms: the duration to pad around detected blinks, in milliseconds. Called pad_blinks_time in create_detector.
     :param name: the name of the detector. Default is the class name.
     :param median_filter_duration_ms: the duration of the median filter (ms), default is 50 ms
     :param savgol_filter_polyorder: the polynomial order for the Savitzky-Golay filter, default is 2
-    :param savgol_filter_duration_ms: the duration of the Savitzky-Golay filter (ms), default is 19 ms
+    :param savgol_filter_duration_ms: the duration of the Savitzky-Golay filter (ms), default is 19 ms; remodnav needs
+        an odd sample count above the polyorder, so an even count is rounded up to odd (at least 3 at polyorder 2)
     :param max_velocity: the maximum velocity of the gaze data (deg/s), default is 1500
-    :param min_saccade_duration: the minimum duration of a saccade (ms), default is 6 ms
+    :param min_saccade_duration: the minimum duration of a saccade (ms), default is 10 ms
     :param saccade_initial_velocity_threshold: the initial velocity threshold for saccade detection (deg/s), default is 300
     :param saccade_context_window_duration: the duration of the context window for saccade detection (ms), default is 1000
     :param saccade_initial_max_freq: the initial maximum frequency for saccade detection (Hz), default is 2.0
@@ -1392,8 +1527,8 @@ class REMoDNaVDetector(BaseDetector):
     :param min_fixation_duration: the minimum duration of a fixation (ms), default is 55 ms, used in the article by
         Andersson et al. (2017). The original REMoDNaV article (Dar et al. 2021) uses 50ms threshold.
     :param min_blink_duration: the minimum duration of a blink (ms), default is 20 ms
-    :param max_pso_duration: the maximum duration of a PSO (ms), default is 80 ms. Original REMoDNaV article (Dar et al.
-        2021) uses 40ms threshold.
+    :param max_pso_duration: the maximum duration of a PSO (ms), default is 40 ms (matching Dar et al., 2021).
+    :param show_warnings: if True, emits warnings during REMoDNaV detection, default is True.
     """
 
     _ARTICLES = [
@@ -1486,6 +1621,15 @@ class REMoDNaVDetector(BaseDetector):
             min_blink_duration = cnfg.EVENT_MAPPING[EventLabelEnum.BLINK][cnst.MIN_DURATION_STR]
         if max_pso_duration is None:
             max_pso_duration = cnfg.EVENT_MAPPING[EventLabelEnum.PSO][cnst.MAX_DURATION_STR]
+        for dur_name, dur_val in [
+            ("min_saccade_duration", min_saccade_duration),
+            ("min_smooth_pursuit_duration", min_smooth_pursuit_duration),
+            ("min_fixation_duration", min_fixation_duration),
+            ("min_blink_duration", min_blink_duration),
+            ("max_pso_duration", max_pso_duration),
+        ]:
+            if not np.isfinite(dur_val) or dur_val < 0:
+                raise ValueError(f"{dur_name} must be non-negative")
         self._median_filter_length = median_filter_duration_ms
         self._min_saccade_duration_ms = max(min_saccade_duration, self._min_event_duration)
         self._saccade_initial_velocity_threshold = saccade_initial_velocity_threshold
@@ -1541,6 +1685,47 @@ class REMoDNaVDetector(BaseDetector):
             cls.__SHOW_WARNINGS_STR: True,
         }
 
+    _SAMPLE_COUNT_DURATIONS = (
+        "min_saccade_duration_ms", "min_inter_saccade_duration_ms", "max_pso_duration_ms",
+        "min_fixation_duration_ms", "min_smooth_pursuit_duration_ms", "saccade_context_window_duration_ms",
+    )
+    _MAX_VALIDATED_LOWPASS_RATIO = 0.012  # 2 * lowpass cutoff / sr below this is outside the validated range
+
+    def _check_sampling_rate(self) -> None:
+        """
+        remodnav converts each duration to samples with `int(seconds * sr)` and only logs a warning when a count is
+        0; such rates are refused. Above ~667 Hz (at the default 4 Hz low-pass) a warning is issued instead: remodnav's
+        low-pass filter becomes ill-conditioned and reports spurious smooth pursuit (an upstream issue).
+        """
+        zero = [
+            name for name in self._SAMPLE_COUNT_DURATIONS
+            if int(getattr(self, name) / cnst.MILLISECONDS_PER_SECOND * self.sr) < 1
+        ]
+        if zero:
+            raise UnsupportedSamplingRateError(
+                f"REMoDNaVDetector cannot run at {self.sr} Hz: {', '.join(zero)} would be 0 samples (remodnav uses "
+                f"int(duration_s * sr)). Increase them or use data sampled at a higher rate."
+            )
+        if self.show_warnings and 2 * self.smooth_pursuits_lowpass_cutoff_freq / self.sr < self._MAX_VALIDATED_LOWPASS_RATIO:
+            max_rate = 2 * self.smooth_pursuits_lowpass_cutoff_freq / self._MAX_VALIDATED_LOWPASS_RATIO
+            warnings.warn(
+                f"REMoDNaVDetector at {self.sr} Hz is above the validated range (about {max_rate:.0f} Hz at a "
+                f"{self.smooth_pursuits_lowpass_cutoff_freq} Hz low-pass): remodnav's smooth-pursuit filter becomes "
+                f"numerically unstable and can report spurious smooth pursuit. This is an upstream (remodnav) issue.",
+                RuntimeWarning, stacklevel=3,
+            )
+
+    def _savgol_length_s(self) -> float:
+        """
+        The Savitzky-Golay length (seconds) to hand remodnav, which needs `int(length * sr)` to be odd and above the
+        polyorder: an even count is rounded up. The half-sample offset makes `int(length * sr)` exactly that count.
+        """
+        n = int(self.savgol_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND * self.sr)
+        if n % 2 == 0:
+            n += 1
+        n = max(n, self.savgol_filter_polyorder + 1 + self.savgol_filter_polyorder % 2)
+        return (n + 0.5) / self.sr
+
     def _detect_impl(
             self,
             t: np.ndarray,
@@ -1559,6 +1744,28 @@ class REMoDNaVDetector(BaseDetector):
         finally:
             lgr.setLevel(previous_level)        # do not leave the level raised process-wide
 
+    def _warn_if_nan_is_not_dilated(self, x: np.ndarray, y: np.ndarray) -> None:
+        """
+        remodnav converts `dilate_nan` to int(dilate_nan * sr) samples and, when that is 0, still dilates the NaN mask
+        to convergence (binary_dilation with iterations=0). In a trial with any NaN its median-velocity first pass then
+        never fires (an upstream remodnav issue). The values are left as remodnav computes them; this only warns.
+        """
+        if not self.show_warnings:
+            return
+        if int(self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND * self.sr) > 0:
+            return
+        if not (np.isnan(x).any() or np.isnan(y).any()):
+            return
+        min_pad_ms = cnst.MILLISECONDS_PER_SECOND / self.sr
+        suggested_pad_ms = np.ceil(11 * min_pad_ms) / 10  # 1.1 samples, rounded up to 0.1 ms
+        warnings.warn(
+            f"REMoDNaVDetector at {self.sr} Hz with pad_blinks_ms={self.pad_blinks_ms} (under 1 sample) on a trial "
+            f"containing NaN samples: remodnav dilates the NaN mask without bound when its padding is 0 samples, so "
+            f"its median-velocity first pass is skipped for this trial. This is an upstream (remodnav) issue. Use a "
+            f"pad_blinks_ms above {min_pad_ms:.4f} ms (1 sample), for example {suggested_pad_ms:g} ms, to avoid it.",
+            RuntimeWarning, stacklevel=5,
+        )
+
     def _detect_impl_inner(
             self,
             t: np.ndarray,
@@ -1568,6 +1775,7 @@ class REMoDNaVDetector(BaseDetector):
             viewer_distance_cm: float,
             pixel_size_cm: float,
     ) -> np.ndarray:
+        self._warn_if_nan_is_not_dilated(x, y)
         classifier = remodnav.EyegazeClassifier(
             px2deg=pixels_to_visual_angle(1, viewer_distance_cm, pixel_size_cm, use_radians=False),
             sampling_rate=self.sr,
@@ -1584,22 +1792,40 @@ class REMoDNaVDetector(BaseDetector):
             max_pso_duration=self.max_pso_duration_ms / cnst.MILLISECONDS_PER_SECOND,
         )
         xy = np.rec.fromarrays([x, y], names="{},{}".format(cnst.X, cnst.Y), formats="<f8,<f8")
-        pp = classifier.preproc(
-            xy,
-            max_vel=self.max_velocity,
-            savgol_polyord=self.savgol_filter_polyorder,
-            savgol_length=self.savgol_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
-            median_filter_length=self.median_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
-            min_blink_duration=self.min_blink_duration_ms / cnst.MILLISECONDS_PER_SECOND,
-            dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
-        )
+        savgol_length_s = self._savgol_length_s()
+        try:
+            pp = classifier.preproc(
+                xy,
+                max_vel=self.max_velocity,
+                savgol_polyord=self.savgol_filter_polyorder,
+                savgol_length=savgol_length_s,
+                median_filter_length=self.median_filter_duration_ms / cnst.MILLISECONDS_PER_SECOND,
+                min_blink_duration=self.min_blink_duration_ms / cnst.MILLISECONDS_PER_SECOND,
+                dilate_nan=self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND,
+            )
+        except ValueError as err:
+            # remodnav dilates NaN gaps by `dilate_nan` before filtering, so the edge window grows by that much (#35)
+            edge = int(savgol_length_s * self.sr) + int(self.pad_blinks_ms / cnst.MILLISECONDS_PER_SECOND * self.sr)
+            raise_if_edge_nan(err, "REMoDNaVDetector", x, y, edge)
+            raise
         detected_events = classifier(pp, classify_isp=True, sort_events=True)   # returns a list of dicts, each dict is a single gaze event
         labels = np.asarray(copy.deepcopy(labels), dtype=np.int8)
-        for i, event in enumerate(detected_events):  # noqa: B007  # `i` unused; left as-is, REMoDNaV is article-facing
-            start_sample = round(event["start_time"] * self.sr)
-            end_sample = round(event["end_time"] * self.sr)
-            label = self.__LABEL_MAPPING[event["label"]]
-            labels[start_sample:end_sample+1] = label
+        return self._events_to_labels(labels, detected_events, self.sr, self.__LABEL_MAPPING)
+
+    @staticmethod
+    def _events_to_labels(
+            labels: np.ndarray, detected_events: list, sr: float, label_mapping: Dict[str, EventLabelEnum]
+    ) -> np.ndarray:
+        """
+        Writes each detected event's label into the per-sample labels. Spans are end-exclusive, and blink samples
+        (snapshotted before any write) are never overwritten.
+        """
+        is_blinks = labels == EventLabelEnum.BLINK
+        for event in detected_events:
+            start_sample = round(event["start_time"] * sr)
+            end_sample = round(event["end_time"] * sr)
+            span = np.arange(start_sample, end_sample)
+            labels[span[~is_blinks[span]]] = label_mapping[event["label"]]
         return labels
 
     @property

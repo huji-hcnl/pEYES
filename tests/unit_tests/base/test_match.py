@@ -63,3 +63,10 @@ class TestMatchDefaults(unittest.TestCase):
     def test_explicit_tolerance_still_filters(self):
         self.assertEqual(0, len(peyes.match(self.GT, self.PRED, "onset", max_onset_difference=0)))
         self.assertEqual(2, len(peyes.match(self.GT, self.PRED, "onset", max_onset_difference=5)))
+
+    def test_invalid_match_by_extra_kwargs_and_string_ignore_events(self):
+        with self.assertRaises(ValueError):
+            peyes.match(self.GT, self.PRED, "typo_scheme")
+        with self.assertRaises(ValueError):
+            peyes.match(self.GT, self.PRED, "onset", min_iou=0.5)
+        self.assertEqual({}, peyes.match(self.GT, self.PRED, "onset", ignore_events={"fixation"}))

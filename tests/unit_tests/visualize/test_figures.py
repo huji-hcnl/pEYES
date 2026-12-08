@@ -58,9 +58,11 @@ class TestFeatureComparison(unittest.TestCase):
     def test_explicit_colors_still_honoured(self):
         figure = peyes.visualization.feature_comparison(
             "duration", _events(), _events(seed=1), labels=["a", "b"],
-            colors={"a": "#010203", "b": "#040506"},
+            colors={"a": "#010203", "b": "#040506"}, line_width=3,
         )
-        self.assertIsNotNone(figure)
+        self.assertEqual("rgb(1, 2, 3)", figure.data[0].line.color)
+        self.assertEqual("rgb(4, 5, 6)", figure.data[1].line.color)
+        self.assertEqual(3, figure.data[0].line.width)
 
 
 class TestGazeHeatmap(unittest.TestCase):
@@ -107,6 +109,15 @@ class TestGazeHeatmap(unittest.TestCase):
         self.assertRaises(ValueError, peyes.visualization.gaze_heatmap, x, y, (200, 200), scale=0)
         self.assertRaises(ValueError, peyes.visualization.gaze_heatmap, x, y, (200, 200), scale=-1)
 
+    def test_bg_color_is_rgba_not_swapped_bgra(self):
+        x, y = np.array([10.0, 20.0]), np.array([10.0, 20.0])
+        fig_hm = peyes.visualization.gaze_heatmap(x, y, (32, 24), bg_color="#ff0000")
+        self.assertEqual([255, 0, 0, 255], list(fig_hm.data[0].z[0][0]))
+        fig_tr = peyes.visualization.gaze_trajectory(
+            [10, 20], [10, 20], [0, 2], (32, 24), bg_color="#ff0000", marker_alpha=0.5
+        )
+        self.assertEqual([255, 0, 0, 255], list(fig_tr.data[0].z[0][0]))
+
 
 class TestScarfplot(unittest.TestCase):
     """
@@ -151,6 +162,9 @@ class TestScarfplot(unittest.TestCase):
 
     def test_colorbar_ticks_only_list_present_labels(self):
         t = np.arange(6)
-        labels = [EventLabelEnum.PSO] * 3 + [EventLabelEnum.SMOOTH_PURSUIT] * 3
-        fig = peyes.visualization.add_scarfplot_to_figure(go.Figure(), t, labels, top=1, bottom=0)
+        labels = ["pso"] * 3 + ["smooth_pursuit"] * 3
+        fig = peyes.visualization.add_scarfplot_to_figure(
+            go.Figure(), t, labels, top=1, bottom=0, colorbar_length=0.5
+        )
         self.assertEqual(("PSO", "SMOOTH_PURSUIT"), fig.data[0].colorbar.ticktext)
+        np.testing.assert_allclose([3.5 * 5 / 6, 4.5 * 5 / 6], fig.data[0].colorbar.tickvals)

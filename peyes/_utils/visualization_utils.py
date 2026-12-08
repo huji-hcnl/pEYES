@@ -1,3 +1,4 @@
+import math
 import os
 from typing import Union, Tuple, Dict, Sequence
 
@@ -7,7 +8,8 @@ import plotly.graph_objects as go
 import plotly.express as px
 from plotly.subplots import make_subplots
 
-from peyes._DataModels.EventLabelEnum import EventLabelEnum as _EventLabelEnum
+import peyes._DataModels.config as _cnfg
+import peyes._utils.constants as _cnst
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType as _UnparsedEventLabelType
 from peyes._utils.event_utils import parse_label as _parse_label
 
@@ -15,13 +17,7 @@ ColorType = Union[str, Tuple[int, int, int]]
 LabelColormapType = Dict[_UnparsedEventLabelType, ColorType]
 
 _DISCRETE_COLORMAP = px.colors.qualitative.Dark24
-_DEFAULT_COLORMAP = {
-    _EventLabelEnum.UNDEFINED: "#dddddd",
-    _EventLabelEnum.FIXATION: "#1f78b4",
-    _EventLabelEnum.SACCADE: "#33a02c",
-    _EventLabelEnum.PSO: "#b2df8a",
-    _EventLabelEnum.SMOOTH_PURSUIT: "#fb9a99",
-    _EventLabelEnum.BLINK: "#222222",
+_LABELER_COLORMAP = {
     "ra": _DISCRETE_COLORMAP[0],
     "rz": _DISCRETE_COLORMAP[0],
     'ih': _DISCRETE_COLORMAP[0],
@@ -116,20 +112,28 @@ def create_image(
 
 def get_label_colormap(
         label_colors: LabelColormapType = None
-):
+) -> dict:
     """
-    Returns a dictionary mapping event labels to RGB colors.
+    Returns a dictionary mapping event labels and sequence names to RGB colors.
     If a custom mapping is provided, it will override the default colors for the labels that are present, and use the
     default colors for the rest.
     """
-    default_colors_rgb = {k: to_rgb(v) for k, v in _DEFAULT_COLORMAP.items()}
+    default_colors_rgb = {
+        **{lbl: to_rgb(cfg[_cnst.COLOR_STR]) for lbl, cfg in _cnfg.EVENT_MAPPING.items()},
+        **{k: to_rgb(v) for k, v in _LABELER_COLORMAP.items()},
+    }
     if label_colors is None:
         return default_colors_rgb
-    # parse keys through parse_label (V-15): otherwise a caller-supplied key like "fixation" (a plain string)
-    # doesn't collide with the EventLabelEnum-keyed defaults, and the override is silently dropped.
-    event_colors_rgb = {
-        _parse_label(k): (to_rgb(v) if isinstance(v, str) else v) for k, v in label_colors.items()
-    }
+    event_colors_rgb = {}
+    for k, v in label_colors.items():
+        rgb = to_rgb(v) if isinstance(v, str) else to_rgb(tuple(v))
+        try:
+            parsed = _parse_label(k, safe=False)
+            event_colors_rgb[parsed] = rgb
+        except (ValueError, TypeError, KeyError):
+            event_colors_rgb[k] = rgb
+            if isinstance(k, str):
+                event_colors_rgb[k.strip().lower()] = rgb
     return {**default_colors_rgb, **event_colors_rgb}
 
 
@@ -162,8 +166,10 @@ def make_empty_figure(
 ) -> Tuple[go.Figure, int, int]:
     if isinstance(subtitles, str):
         subtitles = [subtitles]
+    if len(subtitles) == 0:
+        raise ValueError("subtitles must be non-empty")
     ncols = 1 if len(subtitles) <= 3 else 2 if len(subtitles) <= 8 else 3
-    nrows = len(subtitles) if len(subtitles) <= 3 else sum(divmod(len(subtitles), ncols))
+    nrows = math.ceil(len(subtitles) / ncols)
     fig = make_subplots(
         rows=nrows, cols=ncols,
         shared_xaxes=sharex, shared_yaxes=sharey,

@@ -57,6 +57,10 @@ class TestVideo(unittest.TestCase):
         r, g, b = get_label_colormap(None)[EventLabelEnum.FIXATION]
         centre = frames[0][24, 32]
         self.assertEqual([b, g, r], list(centre[:3]))
+        str_frames = peyes.visualization.create_frames(
+            x=[32], y=[24], labels=["fixation"], resolution=(64, 48), gaze_radius=5
+        )
+        self.assertEqual([b, g, r], list(str_frames[0][24, 32][:3]))
 
     def test_create_video_round_trip(self):
         """ V-1: create_video passed its arguments to create_frames positionally, misaligned. """

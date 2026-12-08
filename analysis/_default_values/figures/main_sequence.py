@@ -7,9 +7,8 @@ import peyes
 import analysis.utils as u
 from analysis._default_values._helpers import DATASET_NAME, STIMULUS_TYPE, PROCESSED_DATA_DIR, FIGURES_DIR, GT1
 
-from peyes._DataModels.EventLabelEnum import EventLabelEnum
-
 pio.renderers.default = "browser"
+SACCADE_LABEL = peyes.parse_label("saccade")
 
 ######################
 # Load Events Data
@@ -31,7 +30,7 @@ events_by_labelers = {
 
 main_sequence_figures = {
     lblr: peyes.visualize.main_sequence(
-        saccades=events_by_labelers[lblr][events_by_labelers[lblr].apply(lambda e: e.label == EventLabelEnum.SACCADE)],
+        saccades=events_by_labelers[lblr][events_by_labelers[lblr].apply(lambda e: e.label == SACCADE_LABEL)],
         include_outliers=False,
     ) for lblr in all_labelers
 }

@@ -3,7 +3,6 @@ import warnings
 
 import pandas as pd
 import plotly.io as pio
-from docutils.nodes import legend
 
 import peyes
 import analysis.utils as u

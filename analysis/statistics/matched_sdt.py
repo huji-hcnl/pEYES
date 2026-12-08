@@ -9,8 +9,8 @@ import peyes
 
 import analysis.utils as u
 import analysis.statistics._helpers as h
-from peyes._utils.visualization_utils import make_empty_figure
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
+from peyes.visualize import make_empty_figure
 
 ###################
 
@@ -116,10 +116,11 @@ def single_scheme_figure(
     sub_frame = sub_frame.droplevel(level=[u.MATCHING_SCHEME_STR], axis=0)  # remove single-value levels from index
     if not title:
         split_scheme = matching_scheme.split("_")
-        scheme_name, scheme_threshold = "_".join(split_scheme[:-1]), int(split_scheme[-1])
+        scheme_name = "_".join(split_scheme[:-1]) if len(split_scheme) > 1 else matching_scheme
+        scheme_threshold = _parse_threshold(matching_scheme) if len(split_scheme) > 1 else ""
         threshold_str = f"{scheme_threshold:.2f}(a.u.)" if isinstance(scheme_threshold, float) else f"{scheme_threshold} (samples)"
         title = ("Matched Events :: SDT Metrics <br>" +
-                 f"<sup>({u.MATCHING_SCHEME_STR.replace("_", " ").title()}: {scheme_name.replace("_", " ").title()}  " +
+                 f"<sup>({u.MATCHING_SCHEME_STR.replace('_', ' ').title()}: {scheme_name.replace('_', ' ').title()}  " +
                  f"Threshold: {threshold_str}</sup>")
     return h.distributions_figure(
         sub_frame, gt1=gt1, gt2=gt2, title=title,
@@ -171,15 +172,15 @@ def multi_threshold_figures(
             detectors = u.sort_labelers(met_frame.columns.get_level_values(u.PRED_STR).unique())
             for j, det in enumerate(detectors):
                 if det not in gt_cols:
-                    # current detector is a prediction labeler (detection algorithm)
                     det_name = det.strip().removesuffix("Detector")
                     det_color = u.get_labeler_color(det_name, j, colors)
                     dash = None
-                if det in gt_cols and show_other_gt:
-                    # current detector is a GT labeler, and we want to refer to it as "Other GT"
+                elif show_other_gt:
                     det_name = "Other GT"
                     det_color = "#bab0ac"
                     dash = "dot"
+                else:
+                    continue
                 met_det_frame = met_frame.xs(det, level=u.PRED_STR, axis=1, drop_level=True)
                 # the following line is the only difference between this func & the similar one in channel_sdt.py,
                 # if we change how the thresholds are stored in the index, we could change this line
@@ -209,11 +210,11 @@ def multi_threshold_figures(
                     )
             y_range = u.METRICS_CONFIG[met][2] if met in u.METRICS_CONFIG else None
             fig.update_yaxes(row=r + 1, col=c + 1, range=y_range)
-        title = title if title else (
+        fig_title = title if title else (
                 "Matched Events :: SDT Metrics <br>" + f"<sup>(GT: {gt}  " +
-                f"{u.MATCHING_SCHEME_STR.replace("_", " ").title()}: {matching_scheme.replace("_", " ").title()})</sup>"
+                f"{u.MATCHING_SCHEME_STR.replace('_', ' ').title()}: {matching_scheme.replace('_', ' ').title()})</sup>"
         )
-        fig.update_layout(title=title)
+        fig.update_layout(title=fig_title)
         figures[gt] = fig
     return figures
 

@@ -49,7 +49,10 @@ def transition_matrix(
     Returns a DataFrame where rows indicate the origin label and columns indicate the destination label.
     """
     seq = [_parse_label(l) for l in seq]
-    return _reindex_to_all_labels(_transition_matrix(seq, normalize_rows))
+    matrix = _reindex_to_all_labels(_transition_matrix(seq, normalize_rows=False))
+    if normalize_rows:
+        matrix = matrix.div(matrix.sum(axis=1), axis=0)
+    return matrix
 
 
 def confusion_matrix(

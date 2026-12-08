@@ -59,7 +59,8 @@ top_fig.show()
 
 middle_fig = peyes.visualize.gaze_over_time(
     x=x, y=y, t=t, resolution=resolution, title="Gaze Over Time",
-    v=peyes._utils.pixel_utils.calculate_velocities(x, y, t), v_measure='px/s'
+    v=peyes.create_events("fixation", t=t, x=x, y=y, viewer_distance=viewer_distance, pixel_size=pixel_size).velocities("px/s"),
+    v_measure='px/s',
 )
 middle_fig.update_layout(
     paper_bgcolor='rgba(0, 0, 0, 0)',

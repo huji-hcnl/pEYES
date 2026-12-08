@@ -16,7 +16,7 @@ pio.renderers.default = "browser"
 
 ######################
 
-OUTPUT_DIR = r'S:\jonathan.nir\ISTRC Scholarship'
+OUTPUT_DIR = os.path.join(u.OUTPUT_DIR, "istrc_figures")
 
 LABEL = 1
 STIMULUS_TYPE = peyes.constants.IMAGE_STR
@@ -138,10 +138,10 @@ for i, gt in enumerate([GT1, GT2]):
                         showlegend=(i == 0 and j == 0),
                     )
             )
-        if j == 0:
-            fig3.update_yaxes(title_text=r"$d'$", row=i+1, col=1)
-        if i == 1:
-            fig3.update_xaxes(title_text="Absolute Difference (samples)", row=2, col=j+1)
+        if i == 0:
+            fig3.update_yaxes(title_text=r"$d'$", row=j + 1, col=1)
+        if j == 1:
+            fig3.update_xaxes(title_text="Absolute Difference (samples)", row=2, col=i + 1)
 
 del i, gt, gt_data, j, ch_type, ch_gt_data, detectors, k, det, data, thresholds, mean, sem, det_name, det_color, dash
 
