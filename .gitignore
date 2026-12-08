@@ -1,38 +1,31 @@
-# Project outputs
+# Project outputs & local working notes
 output/
 analysis/output/
 docs/User Guide/data/
-
-# Local working notes, kept out of the published repo
 docs/CODE_REVIEW.md
+docs/v1_audit/
 
-# Byte-compiled / optimized / DLL files
+# Agent worktrees & local overrides
+.worktrees/
+.claude/worktrees/
+.claude/settings.local.json
+*local.md
+
+# Byte-compiled Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
 
 # Distribution / packaging
-.Python
 build/
 dist/
-sdist/
-wheels/
 *.egg-info/
-*.egg
-MANIFEST
 
 # Environments
 .env
-.venv
-env/
-venv/
-ENV/
+.venv/
 
-# Test & lint caches
-.pytest_cache/
+# Lint & coverage
 .ruff_cache/
-.mypy_cache/
 .coverage
 .coverage.*
 coverage.xml
@@ -41,11 +34,9 @@ htmlcov/
 # Jupyter
 .ipynb_checkpoints/
 
-# IDEs
+# IDEs & OS
 .idea/
 .vscode/
-
-# OS
 .DS_Store
 Thumbs.db
 Desktop.ini

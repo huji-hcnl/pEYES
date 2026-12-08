@@ -1,13 +1,17 @@
+from __future__ import annotations
+
 import os
 import time
-from typing import List, Union, Dict, Optional
+from typing import List, Union, Dict, Optional, TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
 import peyes
-from peyes._DataModels.Detector import BaseDetector
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
+
+if TYPE_CHECKING:
+    from peyes._DataModels.Detector import BaseDetector
 
 import analysis.utils as u
 import analysis.process.preprocess as preprocess
@@ -33,6 +37,7 @@ def full_pipeline(
         verbose: bool = True
 ):
     start = time.time()
+    u.configure_article_outlier_bounds()
     ## Load dataset ##
     dataset = u.load_dataset(dataset_name, verbose=verbose)
     output_dir = os.path.join(output_dir, dataset_name)

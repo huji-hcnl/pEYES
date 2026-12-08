@@ -1,24 +1,36 @@
-from typing import Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 
 import peyes._utils.constants as cnst
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
-from peyes._DataModels.Event import BaseEvent
+from peyes._DataModels.Event import BaseEvent, EventSequenceType
 from peyes._DataModels.UnparsedEventLabel import UnparsedEventLabelType
 
 
 def calculate_sampling_rate(ms: np.ndarray) -> float:
     """
-    Calculates the sampling rate of the given timestamps in Hz.
+    Estimates the sampling rate of the given timestamps in Hz (rows per second): 1000 over the mean of the regular
+    inter-sample intervals, rounded to 0.1 Hz. An interval is regular unless it is negative or at least 3 times the
+    75th percentile of the positive intervals, so recording gaps (3 or more typical intervals) do not bias the
+    estimate, while every level of timestamp quantization counts, including the zero intervals of timestamps coarser
+    than the sampling period (e.g. 2000 Hz with 1 ms timestamps). With the factor of 3 the estimate equals the plain
+    mean of the intervals on every 1 ms-quantized rate from 30 to 3000 Hz. A single dropped sample is not a gap and
+    is counted as a row, and duplicated rows read at their number of rows per second.
     :param ms: timestamps in milliseconds (floating-point, not integer)
+    :raises ValueError: if fewer than 2 timestamps are given or any is not finite
+    :raises RuntimeError: if the timestamps never increase
     """
     if len(ms) < 2:
         raise ValueError("timestamps must be of length at least 2")
-    sr = cnst.MILLISECONDS_PER_SECOND / np.mean(np.diff(ms))
-    if not np.isfinite(sr):
-        raise RuntimeError(f"Sampling rate is not finite: {sr}")
-    return round(sr, 1)
+    if not np.all(np.isfinite(ms)):
+        raise ValueError("timestamps must be finite (no NaN or inf)")
+    dt = np.diff(ms)
+    positive = dt[dt > 0]
+    if len(positive) == 0:
+        raise RuntimeError("Cannot estimate the sampling rate: the timestamps never increase")
+    regular = dt[(dt >= 0) & (dt < 3 * np.percentile(positive, 75))]
+    return round(cnst.MILLISECONDS_PER_SECOND / np.mean(regular), 1)
 
 
 def calculate_num_samples(
@@ -47,6 +59,50 @@ def calculate_num_samples(
     if not np.isfinite(res) or res < 0:
         raise RuntimeError("Error calculating number of samples")
     return max(int(res), min_samples)
+
+
+def events_to_sample_spans(
+        events: EventSequenceType,
+        sampling_rate: float,
+        min_num_samples: Optional[int] = None,
+        t_start: Optional[float] = None,
+        t_end: Optional[float] = None,
+) -> Tuple[int, List[Tuple[int, int]]]:
+    """
+    Maps a non-empty sequence of `Event` objects onto a shared 0-based sample grid at `sampling_rate` Hz.
+    Returns `(num_samples, spans)` where each `(start_sample, end_sample)` pair is end-inclusive.
+    """
+    if len(events) == 0:
+        raise ValueError("Cannot convert an empty event sequence to sample indices")
+    if sampling_rate is None or not np.isfinite(sampling_rate) or sampling_rate <= 0:
+        raise ValueError("`sampling_rate` must be a positive finite number")
+    earliest_start_time = min(e.start_time for e in events)
+    if t_start is None:
+        global_start_time = earliest_start_time
+    elif not np.isfinite(t_start):
+        raise ValueError("`t_start` must be finite")
+    elif t_start > earliest_start_time:
+        raise ValueError(f"t_start ({t_start}) is after the earliest event's start time ({earliest_start_time})")
+    else:
+        global_start_time = float(t_start)
+    latest_end_time = max(e.end_time for e in events)
+    if t_end is None:
+        global_end_time = latest_end_time
+    elif not np.isfinite(t_end):
+        raise ValueError("`t_end` must be finite")
+    elif t_end < latest_end_time:
+        raise ValueError(f"t_end ({t_end}) is before the latest event's end time ({latest_end_time})")
+    else:
+        global_end_time = float(t_end)
+    num_samples = int(np.round((global_end_time - global_start_time) * sampling_rate / cnst.MILLISECONDS_PER_SECOND)) + 1
+    if min_num_samples is not None:
+        num_samples = max(num_samples, int(min_num_samples))
+    spans: List[Tuple[int, int]] = []
+    for e in events:
+        start_sample = int(np.round((e.start_time - global_start_time) * sampling_rate / cnst.MILLISECONDS_PER_SECOND))
+        end_sample = int(np.round((e.end_time - global_start_time) * sampling_rate / cnst.MILLISECONDS_PER_SECOND))
+        spans.append((start_sample, end_sample))
+    return num_samples, spans
 
 
 def parse_label(

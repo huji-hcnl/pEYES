@@ -1,70 +1,41 @@
 # Git workflow
 
-This document is the source of truth for how Claude Code should use git in this repository. It applies for the
-rest of the current session and to every future session, per [CLAUDE.md](../CLAUDE.md).
+Source of truth for how coding agents use git in this repository (referenced by [AGENTS.md](../AGENTS.md)).
 
 ## Branches
 
-- `main` is off limits. Never commit to it, merge into it, rebase it, reset it, or check it out, except on an
-  explicit, specific instruction from the user in the current session.
-- `dev` is the integration branch. All work funnels through it before ever reaching `main`.
-- Each session/agent works on its own branch (a worktree branch if the harness supports worktrees, otherwise a
-  regular feature branch), never directly on `dev` or `main`.
+- `main` is off limits: never commit, merge, rebase, reset, or check it out unless explicitly instructed in the current session.
+- `dev` is the integration branch. All work funnels through `dev` before reaching `main`.
+- Each session/agent works on its own branch (a worktree under `.worktrees/<branch>` when supported), never directly on `dev` or `main`.
 
-## The flow
+## Flow
 
-worktree branch -> `dev` -> `origin/dev` -> (eventually, via PR) `main`. Each arrow needs the user to ask for it -
-don't advance a step just because the previous one succeeded.
+`worktree branch -> dev -> origin/dev -> main (via PR)`. Every transition requires an explicit user request; never advance to the next step automatically.
 
-1. **Work on the session's own branch.** Small, atomic commits, each standalone where possible. Commit as you go
-   rather than batching everything into one commit at the end.
-2. **Rebase onto local `dev`** to pick up other changes, never onto `main`.
-3. **Merge into local `dev` only when the user says so** (e.g. a feature is complete, or a meaningful chunk of
-   analysis/work concluded) - not after every commit. Use a merge commit (`--no-ff`) so the branch's shape stays
-   visible in history rather than being flattened.
-4. **Push to `origin/dev` only when the user says so**, and only after step 3. Never push a feature/worktree
-   branch straight to the remote. Never push to `origin/main`.
-5. **After merging into `dev`, return to the session's own branch and rebase it onto the new `dev`** so it stays
-   current for the next round of work.
+1. **Work on the session branch** with small, standalone atomic commits as you go.
+2. **Rebase onto local `dev`** to pick up upstream changes, never onto `main`.
+3. **Merge into local `dev` only when asked** (e.g. when a feature or analysis concludes), using `--no-ff` to preserve branch boundaries in history.
+4. **Push to `origin/dev` only when asked**, and only after merging into `dev`. Never push a worktree/feature branch directly, and never push to `origin/main`.
+5. **Rebase the session branch onto the updated `dev`** after merging so it stays current.
 
 ## Testing cadence
 
-Match the cost of the check to the size of the change:
-- **Per commit:** run only the tests covering what you touched, not the full suite.
-- **Before merging into `dev`:** run the full suite and say plainly if anything fails.
+- **Per commit:** run only the tests covering what changed.
+- **Before merging into `dev`:** run the full suite (`python -m unittest discover -s tests`) and `ruff check peyes tests "docs/User Guide"`, reporting any failure plainly.
 
 ## Backup tags
 
-Tag a backup ref (e.g. `backup/<description>`) at meaningful milestones - before a large rebase that will replay
-many commits, or after completing a body of work worth being able to return to. Not on every merge, and not for
-small incremental changes - a tag per commit is noise that buries the real checkpoints.
+Tag `backup/<description>` at major milestones (before large rebases or after completing a body of work), not on routine commits or merges.
 
 ## `dev` -> `main` (PR workflow)
 
-Only when the user explicitly asks.
+Only when explicitly requested (see [`.agents/skills/promote-to-main/SKILL.md`](../.agents/skills/promote-to-main/SKILL.md) for the automated procedure):
 
-1. Open a PR from `dev` into `main` (e.g. `gh pr create --base main --head dev ...`, adapting to whatever
-   forge/CLI this project uses).
-2. Merge it with a merge commit, not squash or rebase, to keep the same `--no-ff` convention as step 3 above.
-3. Fetch, then fast-forward local `main` to the merged commit.
-4. Sync local `dev` to the same commit and push it, so `dev` doesn't lag behind what just landed on `main`.
-5. Tag the merged commit last, once `main` and `dev` (local and remote) all agree - ask the user for the tag name
-   rather than inventing one.
-6. Return to the session's own branch and rebase it onto `dev`.
+1. Open a PR from `dev` into `main` (`gh pr create --base main --head dev ...`).
+2. Merge with a merge commit (`--merge`), never squash or rebase.
+3. Fetch `origin`, then fast-forward local `main` to `origin/main`.
+4. Fast-forward local `dev` to `main` and push `origin/dev` so `dev` does not lag behind `main`.
+5. Tag the merged commit only after `main` and `dev` (local and remote) match; ask the user for the tag name.
+6. Return to the session branch and rebase onto `dev`.
 
-**Pitfall to guard against:** if there's a persistent "main checkout" separate from per-session worktrees, don't
-assume it has `main` checked out - it commonly has `dev` checked out instead, since that's what sessions rebase
-onto. A bare fast-forward merge (`git merge --ff-only origin/main`) updates whichever branch is *actually* checked
-out there, so it can silently move `dev` instead of `main`. Always confirm with `git branch --show-current` (or
-compare `git rev-parse main dev` before and after) rather than assuming the merge landed on the intended branch.
-If it lands on the wrong one, fix the other ref directly with `git branch -f <branch> origin/<branch>` - safe only
-when that branch isn't checked out anywhere, so check `git worktree list` (or equivalent) first.
-
-## General principles behind this workflow
-
-- `main` is a protected release line; everything gets a chance to be reviewed/tested via `dev` before reaching it.
-- History stays legible: `--no-ff` merges mean you can always see where a body of work started and ended, rather
-  than an interleaved flat history.
-- Nothing gets pushed or merged upward without an explicit ask - the workflow is safe to run unattended for local
-  commits, but every step that affects shared state (a push, a merge into an integration branch, a PR) is a
-  deliberate, user-requested action, not an automatic consequence of finishing a task.
+**Worktree pitfall:** Do not assume which branch the persistent main checkout has checked out. A bare `git merge --ff-only origin/main` updates whichever branch is active in that directory. Always check `git worktree list` and `git branch --show-current` first: use `git -C <path> merge --ff-only ...` where a branch is checked out, or `git branch -f <branch> <target>` only when it is not checked out in any worktree.

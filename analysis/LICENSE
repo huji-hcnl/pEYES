@@ -1,0 +1,17 @@
+License of the contents of analysis/
+
+The contents of this directory (the scripts and notebooks that produced the results and figures of the article
+below) are licensed under the Creative Commons Attribution 4.0 International license (CC BY 4.0).
+
+  Summary:     https://creativecommons.org/licenses/by/4.0/
+  Legal code:  https://creativecommons.org/licenses/by/4.0/legalcode
+
+You are free to share and adapt this material for any purpose, including commercially, provided you give appropriate
+credit, link to the license and indicate if changes were made.
+
+Attribution: Nir, J., & Deouell, L. Y. (2026). Systematic classification differences across eye movement detection
+algorithms. Behavior Research Methods. https://doi.org/10.3758/s13428-026-02983-5 (the article is itself open access
+under CC BY 4.0).
+
+The pEYES package code (peyes/, tests/, docs/) is not covered by this notice: it is licensed under the MIT License
+(see ../LICENSE).

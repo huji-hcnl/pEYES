@@ -1,8 +1,10 @@
 import unittest
+import warnings
 
 import numpy as np
 
 import peyes._utils.constants as cnst
+from peyes._DataModels.Detector import NHDetector
 from peyes._DataModels.Event import (
     BaseEvent, FixationEvent, SaccadeEvent, PSOEvent, SmoothPursuitEvent, BlinkEvent
 )
@@ -76,11 +78,57 @@ class TestEvent(unittest.TestCase):
         f = FixationEvent(t=t, x=x, y=y, pixel_size=self._PS, viewer_distance=self._VD)
         expected_px_vel[0] = np.nan  # first velocity is undefined
         self.assertTrue(np.allclose(f.velocities('px'), expected_px_vel, equal_nan=True))
-        expected_deg_vel = np.vectorize(pixels_to_visual_angle)(expected_px_vel, self._VD, self._PS)
+        deg_per_px = pixels_to_visual_angle(1, self._VD, self._PS, False)
+        expected_deg_vel = expected_px_vel * deg_per_px
         self.assertTrue(np.allclose(f.velocities('deg'), expected_deg_vel, equal_nan=True))
-        expected_rad_vel = np.vectorize(pixels_to_visual_angle)(expected_px_vel, self._VD, self._PS, use_radians=True)
-        self.assertTrue(np.allclose(f.velocities('rad'), expected_rad_vel, equal_nan=True))
+        self.assertTrue(np.allclose(f.velocities('deg/s'), expected_deg_vel, equal_nan=True))
+        self.assertTrue(np.allclose(f.velocities('px/s'), expected_px_vel, equal_nan=True))
+        self.assertTrue(np.allclose(f.velocities('rad'), np.deg2rad(expected_deg_vel), equal_nan=True))
+        self.assertTrue(np.allclose(f.velocities('rad/s'), np.deg2rad(expected_deg_vel), equal_nan=True))
         self.assertRaises(ValueError, f.velocities, 'foobar')
+
+    def test_velocity_scales_linearly_instead_of_saturating(self):
+        """ Guards C-1: angular velocity must grow linearly with pixel speed, not saturate near 180 deg/s. """
+        t, x, y = np.arange(21), np.full(21, 40), np.hstack([np.arange(50, 0, -5), np.arange(0, 51, 5)])
+        f = FixationEvent(t=t, x=x, y=y, pixel_size=self._PS, viewer_distance=self._VD)
+        expected = 5000 * pixels_to_visual_angle(1, self._VD, self._PS, False)
+        self.assertGreater(expected, 180)
+        np.testing.assert_allclose(f.velocities('deg')[1:], expected, rtol=1e-9)
+        np.testing.assert_allclose(f.velocities('rad'), np.deg2rad(f.velocities('deg')))
+
+    def test_acceleration_deg_uses_linear_constant(self):
+        """ Guards C-1: angular acceleration is the px/s^2 value times the linear per-pixel angle constant. """
+        t = np.arange(30) * 2.0
+        x = np.cumsum(np.arange(30) ** 2) + 100.0
+        y = np.full(30, 50.0)
+        f = SaccadeEvent(t=t, x=x, y=y, pixel_size=0.04, viewer_distance=67)
+        deg_per_px = pixels_to_visual_angle(1, 67, 0.04, False)
+        np.testing.assert_array_equal(f.accelerations('deg'), f.accelerations('px') * deg_per_px)
+        np.testing.assert_array_equal(f.accelerations('deg/s^2'), f.accelerations('px/s^2') * deg_per_px)
+        np.testing.assert_allclose(f.accelerations('rad'), np.deg2rad(f.accelerations('deg')), equal_nan=True)
+        np.testing.assert_allclose(f.accelerations('rad/s^2'), np.deg2rad(f.accelerations('deg')), equal_nan=True)
+        self.assertRaises(ValueError, f.accelerations, 'foobar')
+
+    def test_linear_motion_velocity_matches_nh_detector(self):
+        """ Guards C-1: deg/s of a noiseless ramp equals the one NHDetector derives with the same constant. """
+        sr, n, vd, ps = 500.0, 200, 67.0, 0.037824
+        t = np.arange(n) * (1000.0 / sr)
+        x = 500.0 + 2000.0 * (t / 1000.0)
+        y = np.full(n, 500.0)
+        nh = NHDetector(missing_value=np.nan, min_event_duration=4, pad_blinks_ms=0)
+        nh._sr = sr
+        nh_v, _ = nh._velocities_and_accelerations(x, y, vd, ps)
+        event_v = FixationEvent(t=t, x=x, y=y, viewer_distance=vd, pixel_size=ps).velocities('deg')
+        np.testing.assert_allclose(event_v[1:], nh_v[1:], rtol=1e-6, atol=1e-6)
+
+    def test_velocity_features_without_finite_samples_are_nan_and_silent(self):
+        """ Guards the NaN reductions: an event with no finite velocity gives NaN features without a RuntimeWarning. """
+        e = SaccadeEvent(t=np.array([0.0]), x=np.array([10.0]), y=np.array([10.0]), viewer_distance=self._VD,
+                         pixel_size=self._PS)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            values = [e.peak_velocity, e.median_velocity, e.min_velocity, e.peak_acceleration]
+        self.assertTrue(all(np.isnan(v) for v in values))
 
     def test_overlaps(self):
         t, x, y = np.arange(21), np.full(21, 40), np.hstack([np.arange(50, 0, -5), np.arange(0, 51, 5)])
@@ -99,6 +147,32 @@ class TestEvent(unittest.TestCase):
         f = FixationEvent(t=t)
         self.assertTrue(f.is_outlier)
         self.assertEqual(f.get_outlier_reasons(), [cnst.MIN_DURATION_STR])
+
+    def test_hash_and_equality_with_signed_zero_and_nan_and_zero_duration_overlap(self):
+        e1 = FixationEvent(t=np.array([0.0, 10.0]), x=np.array([0.0, np.nan]), viewer_distance=float("nan"))
+        e2 = FixationEvent(t=np.array([-0.0, 10.0]), x=np.array([-0.0, -np.nan]), viewer_distance=float("nan"))
+        self.assertEqual(e1, e2)
+        self.assertEqual(hash(e1), hash(e2))
+        self.assertEqual(1, len({e1, e2}))
+
+        z1 = PSOEvent(t=np.array([10.0]), x=np.array([50.0]), y=np.array([50.0]))
+        z2 = PSOEvent(t=np.array([10.0]), x=np.array([52.0]), y=np.array([52.0]))
+        z3 = PSOEvent(t=np.array([12.0]), x=np.array([52.0]), y=np.array([52.0]))
+        self.assertEqual(1.0, z1.time_iou(z2))
+        self.assertEqual(0.0, z1.time_iou(z3))
+        self.assertEqual(1.0, z1.time_overlap(z2, normalize=True))
+        self.assertEqual(0.0, z1.time_overlap(z2, normalize=False))
+        self.assertEqual(0.0, z1.time_overlap(z3, normalize=True))
+        self.assertEqual([], BaseEvent.make_multiple([], []))
+
+    def test_velocity_and_acceleration_outlier_thresholds(self):
+        t = np.array([0.0, 10.0, 20.0, 30.0])
+        x = np.array([100.0, 150.0, 900.0, 910.0])
+        y = np.full(4, 200.0)
+        sac = SaccadeEvent(t=t, x=x, y=y, viewer_distance=60.0, pixel_size=0.03)
+        self.assertIn(cnst.MAX_VELOCITY_STR, sac.get_outlier_reasons())
+        fix = FixationEvent(t=np.linspace(0.0, 100.0, 51), x=np.r_[np.zeros(25), np.full(26, 500.0)], y=np.zeros(51))
+        self.assertIn(cnst.MAX_ACCELERATION_STR, fix.get_outlier_reasons())
 
 
 class TestEventSummary(unittest.TestCase):
@@ -212,3 +286,16 @@ class TestConfigDefaultsAreResolvedLive(unittest.TestCase):
         self.assertEqual(expected_ps, event._pixel_size)
         self.assertEqual(self._cnfg.SCREEN_MONITOR[cnst.RESOLUTION_STR], (1000, 500))
         self.assertNotIn("pixel_outside_screen", event.get_outlier_reasons())
+
+    def test_default_kinematic_outlier_thresholds_flag_extreme_events(self):
+        t_sac = np.arange(0.0, 22.0, 2.0)
+        x_sac = np.linspace(100.0, 1800.0, len(t_sac))
+        y_sac = np.full(len(t_sac), 500.0)
+        sac = SaccadeEvent(t=t_sac, x=x_sac, y=y_sac)
+        self.assertIn(cnst.MAX_VELOCITY_STR, sac.get_outlier_reasons())
+
+        t_fix = np.arange(0.0, 100.0, 2.0)
+        x_fix = np.where(np.arange(len(t_fix)) % 2 == 0, 500.0, 1200.0)
+        y_fix = np.full(len(t_fix), 500.0)
+        fix = FixationEvent(t=t_fix, x=x_fix, y=y_fix)
+        self.assertIn(cnst.MAX_ACCELERATION_STR, fix.get_outlier_reasons())

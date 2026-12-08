@@ -36,11 +36,16 @@ class TestGetFeatures(unittest.TestCase):
 
     def test_all_23_summary_columns_are_now_supported(self):
         """ M-14: get_features used to support only 6 of BaseEvent.summary_columns()'s 23 names. """
+        mixed_events = [_event(0.0, n=5), _event(50.0, n=10)]  # one short outlier, one valid saccade
         for column in BaseEvent.summary_columns():
             with self.subTest(feature=column):
-                result = get_features(self.EVENTS, column, verbose=False)[column]
-                expected = np.array([e.summary()[column] for e in self.EVENTS])
-                np.testing.assert_array_equal(result, expected)
+                result = get_features(mixed_events, column, verbose=False)[column]
+                if column == "outlier_reasons":
+                    self.assertEqual(object, result.dtype)
+                    self.assertEqual([e.summary()[column] for e in mixed_events], list(result))
+                else:
+                    expected = np.array([e.summary()[column] for e in mixed_events])
+                    np.testing.assert_array_equal(result, expected)
 
     def test_previously_supported_names_still_match_direct_attribute_access(self):
         """ M-14: the original 6 (plus their aliases) must return byte-identical values after the rewrite. """

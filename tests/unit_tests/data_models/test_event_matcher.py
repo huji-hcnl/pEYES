@@ -115,17 +115,26 @@ class TestGenericMatching(unittest.TestCase):
         matches = EventMatcher.first_overlap([gt], [wrong_label], allow_cross_matching=True)
         self.assertIs(wrong_label, matches[gt])
 
-    def test_default_min_overlap_of_zero_does_not_require_actual_overlap(self):
-        """
-        min_overlap defaults to 0, and time_overlap floors at 0.0 (not negative) for non-overlapping events, so
-        `0.0 >= 0` passes - a genuinely distant prediction still "matches" unless a positive min_overlap is
-        given. Confirmed directly: gt.time_overlap(far) == 0.0 for these two, not negative.
-        """
+    def test_default_min_overlap_of_zero_requires_strictly_positive_overlap(self):
         gt = _event(0, 10)
         far = _event(1000, 1010)
         self.assertEqual(0.0, gt.time_overlap(far))
-        matches = EventMatcher.first_overlap([gt], [far])
-        self.assertEqual({gt: far}, matches)
+        self.assertEqual({}, EventMatcher.first_overlap([gt], [far]))
+        self.assertEqual({}, EventMatcher.iou([gt], [far]))
+        self.assertEqual({gt: far}, EventMatcher.onset_difference([gt], [far]))
+
+    def test_byte_identical_distinct_predictions_and_single_sample_events(self):
+        gt1 = _event(0, 10)
+        gt2 = BaseEvent.make(EventLabelEnum.FIXATION, t=np.array([0.0, 12.0]))
+        p1, p2 = _event(0, 10), _event(0, 10)
+        matches = EventMatcher.first_overlap([gt1, gt2], [p1, p2])
+        self.assertEqual(2, len(matches))
+
+        s_gt = BaseEvent.make(EventLabelEnum.PSO, t=np.array([10.0]))
+        s_p_same = BaseEvent.make(EventLabelEnum.PSO, t=np.array([10.0]))
+        s_p_near = BaseEvent.make(EventLabelEnum.PSO, t=np.array([12.0]))
+        self.assertEqual({s_gt: s_p_same}, EventMatcher.iou([s_gt], [s_p_same]))
+        self.assertEqual({s_gt: s_p_near}, EventMatcher.onset_difference([s_gt], [s_p_near], max_onset_difference=5))
 
     def test_positive_min_overlap_excludes_non_overlapping_predictions(self):
         gt = _event(0, 10)

@@ -3,8 +3,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from peyes._utils import constants as cnst
-from peyes._utils.event_utils import calculate_num_samples
+from peyes._utils.event_utils import events_to_sample_spans
 from peyes._DataModels.Event import BaseEvent, EventSequenceType
 from peyes._DataModels.EventLabelEnum import EventLabelEnum, EventLabelSequenceType
 
@@ -50,31 +49,8 @@ def events_to_labels(
         samples would land outside the output array) rather than just padding around it, so both raise instead
         of silently dropping labels
     """
-    if len(events) == 0:
-        raise ValueError("Cannot convert an empty event sequence to labels")
-    earliest_start_time = min(e.start_time for e in events)
-    if t_start is None:
-        global_start_time = earliest_start_time
-    elif t_start > earliest_start_time:
-        raise ValueError(f"t_start ({t_start}) is after the earliest event's start time ({earliest_start_time})")
-    else:
-        global_start_time = t_start
-    latest_end_time = max(e.end_time for e in events)
-    if t_end is None:
-        global_end_time = latest_end_time
-    elif t_end < latest_end_time:
-        raise ValueError(f"t_end ({t_end}) is before the latest event's end time ({latest_end_time})")
-    else:
-        global_end_time = t_end
-    # +1 because `duration` is end_time - start_time, so an n-sample event spans (n-1) * dt
-    # (see BaseEvent.duration); without it the output is one sample short of the input.
-    num_samples = calculate_num_samples(global_start_time, global_end_time, sampling_rate, 1) + 1
-    if min_num_samples is not None:
-        num_samples = max(num_samples, min_num_samples)
+    num_samples, spans = events_to_sample_spans(events, sampling_rate, min_num_samples, t_start, t_end)
     out = np.full(num_samples, EventLabelEnum.UNDEFINED, dtype=int)
-    for e in events:
-        corrected_start_time, corrected_end_time = e.start_time - global_start_time, e.end_time - global_start_time
-        start_sample = int(np.round(corrected_start_time * sampling_rate / cnst.MILLISECONDS_PER_SECOND))
-        end_sample = int(np.round(corrected_end_time * sampling_rate / cnst.MILLISECONDS_PER_SECOND))
-        out[start_sample:end_sample + 1] = e.label      # end_sample is the event's last sample, inclusive
+    for e, (start_sample, end_sample) in zip(events, spans):
+        out[start_sample:end_sample + 1] = e.label
     return out

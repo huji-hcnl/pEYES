@@ -10,8 +10,8 @@ import plotly.graph_objects as go
 import peyes
 
 import analysis.utils as u
-from peyes._utils.visualization_utils import make_empty_figure
 from peyes import UnparsedEventLabelType, UnparsedEventLabelSequenceType
+from peyes.visualize import make_empty_figure
 
 
 def extract_subframe(
@@ -106,12 +106,12 @@ def wilcoxon(data: pd.DataFrame,
     Read the docstring for `_statistical_analysis` for implementation details.
     """
     def wilcoxon_test(vals):
-        assert 0 < len(vals) <=2, f"Wilcoxon test can only run on 1 set of differences or 2 sets of samples, {len(vals)} given."
+        assert 0 < len(vals) <= 2, f"Wilcoxon test can only run on 1 set of differences or 2 sets of samples, {len(vals)} given."
         if len(vals) == 1:
             return stats.wilcoxon(
-                vals, alternative=alternative, method=method, zero_method=zero_method, nan_policy='omit'
+                np.ravel(vals[0]), alternative=alternative, method=method, zero_method=zero_method, nan_policy='omit'
             )
-        vals1, vals2 = vals[0], vals[1]
+        vals1, vals2 = np.ravel(vals[0]), np.ravel(vals[1])
         assert len(vals1) == len(vals2), f"length mismatch: |group 1|={len(vals1)} and |group 2|={len(vals2)}"
         return stats.wilcoxon(
             x=vals1, y=vals2, alternative=alternative, method=method, zero_method=zero_method, nan_policy='omit'
@@ -146,18 +146,23 @@ def friedman_nemenyi(
         gt_cols: Union[str, Sequence[str]],
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Run the Friedman test with Nemenyi's post-hoc test for multiple comparisons, for each (metric, GT labeler) pair.
-    Friedman is the non-parametric equivalent to repeated measures ANOVA (using ranks instead of means), which assumes
-    paired samples between groups. Nemenyi's test is the common post-hoc test used after a significant Friedman, to
-    determine which pairs of groups are significantly different.
-    Note Nemenyi's test doesn't require correcting for multiple comparisons.
-
-    Returns the Friedman's Fr-statistic, p-value, Nemenyi's p-values and number of samples for each pair.
-    Read the docstring for `_statistical_analysis` for implementation details.
+    Run the Friedman test with Nemenyi's paired Friedman post-hoc test for multiple comparisons, for each
+    (metric, GT labeler) pair on listwise-complete trial blocks.
     """
-    friedman_test = lambda vals: stats.friedmanchisquare(*vals, nan_policy='omit')
-    nemenyi_test = lambda vals: sp.posthoc_nemenyi(a=list(vals))
-    q_stat, p_vals, nemenyi_p_vals, Ns = _statistical_analysis(data, gt_cols, friedman_test, nemenyi_test)
+    def _friedman_complete_blocks(vals: Sequence[Sequence[float]]):
+        matrix = np.column_stack([np.asarray(v, dtype=float) for v in vals])
+        complete = matrix[~np.isnan(matrix).any(axis=1)]
+        return stats.friedmanchisquare(*[complete[:, j] for j in range(complete.shape[1])])
+
+    def _nemenyi_friedman_blocks(vals: Sequence[Sequence[float]]) -> pd.DataFrame:
+        block_df = pd.DataFrame({i: np.asarray(v, dtype=float) for i, v in enumerate(vals)}).dropna(axis=0, how="any")
+        if len(block_df) < 2:
+            return pd.DataFrame(np.nan, index=range(len(vals)), columns=range(len(vals)))
+        return sp.posthoc_nemenyi_friedman(block_df)
+
+    q_stat, p_vals, nemenyi_p_vals, Ns = _statistical_analysis(
+        data, gt_cols, _friedman_complete_blocks, _nemenyi_friedman_blocks, paired_blocks=True
+    )
     return q_stat, p_vals, nemenyi_p_vals, Ns
 
 
@@ -296,20 +301,22 @@ def distributions_figure(
     return fig
 
 
-def calc_error_bars(sub_data: pd.DataFrame, error_bars: Optional[str] = None) -> pd.Series:
+def calc_error_bars(sub_data: pd.DataFrame, error_bars: Optional[str] = None) -> Optional[pd.Series]:
     error_bars = error_bars.strip().lower() if error_bars else None
     if error_bars is None:
         return None
     if error_bars == 'ci':
-        # see https://stackoverflow.com/a/69841368/8543025
-        ci = sub_data.apply(    # symmetric CI around 0
-            lambda x: stats.t.interval(0.95, len(x) - 1, loc=0, scale=stats.sem(x)), axis=1
-        )
-        return ci.apply(lambda x: x[1])     # only the top of the CI
+        def _row_ci(row: pd.Series) -> float:
+            n = int(row.count())
+            if n < 2:
+                return np.nan
+            return float(stats.t.interval(0.95, n - 1, loc=0, scale=stats.sem(row, nan_policy="omit"))[1])
+
+        return sub_data.apply(_row_ci, axis=1)
     std = sub_data.std(axis=1)
     if error_bars == "std":
         return std
-    elif error_bars == "sem":
+    if error_bars == "sem":
         return std / np.sqrt(sub_data.count(axis=1))
     raise ValueError(f"Invalid error bars type: {error_bars}, choose from: sem, std, ci")
 
@@ -319,73 +326,53 @@ def _statistical_analysis(
         gt_cols: Union[str, Sequence[str]],
         test: Callable[[Sequence[Sequence[float]]], Tuple[float, float]],
         post_hoc_test: Optional[Callable[[Sequence[Sequence[float]]], pd.DataFrame]] = None,
+        paired_blocks: bool = False,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Runs the statistical test and post-hoc test for each (metric, GT labeler) pair in the input DataFrame.
-    For each unique value in the input DataFrame's index (metric names) and each of the GT labelers, we:
-    1. Extract the values for each predictor labeler (detection algorithm) over all trials, so that we have a list of
-        values for each predictor.
-    2. Run the statistical test with the extracted values.
-    3. If a post-hoc test is provided, we run it with the extracted values.
-    4. Store the results in the output DataFrames.
-
-    Raises a ValueError if there are less than 2 predictors.
-    Returns four DataFrames containing results for the statistical analysis:
-    - statistics: index is metric name, columns are GT labelers, values are the test statistic (float).
-    - pvalues: index is metric name, columns are GT labelers, values are the test p-value (float).
-    - post_hoc_res: index is metric name, columns are GT labelers, values are the post-hoc test results: a DataFrame
-        with predictors as index and columns, and p-values as values. If no post-hoc test is provided, this DataFrame
-        will be empty.
-    - Ns: index is metric name, columns are multiindex with pairs of (GT, Pred) labelers, values are the number of
-        measurements (trials) for each pair.
-
-    :param data: DataFrame; Should have the following MultiIndex structure:
-        - Index :: single level metric names
-        - Columns :: 1st level: trial id
-        - Columns :: 2nd level: GT labeler
-        - Columns :: 3rd level: Pred labeler (detection algorithm)
-    :param gt_cols: GT labeler(s) to compare against predictors (detection algorithms).
-    :param test: Statistical test to run with the extracted values.
-    :param post_hoc_test: Optional; post-hoc test to run with the extracted values.
-
-    :return: Four DataFrames - statistics, pvalues, post_hoc_res, Ns.
     """
-    predictors = data.columns.get_level_values(u.PRED_STR).unique()
+    gt_cols_list = [gt_cols] if isinstance(gt_cols, str) else list(gt_cols)
+    excluded_predictors = set(gt_cols_list) | u.ANNOTATOR_NAMES
+    predictors = [p for p in data.columns.get_level_values(u.PRED_STR).unique() if p not in excluded_predictors]
     if len(predictors) < 2:
         raise ValueError(f"Not enough predictors for a statistical test: {len(predictors)}")
     if len(predictors) == 2 and post_hoc_test is not None:
         raise RuntimeError("You don't need a post-hoc test for only 2 predictors.")
-    gt_cols = gt_cols if isinstance(gt_cols, list) else [gt_cols]
     metrics = sorted(
         data.index.unique(),
         key=lambda met: u.METRICS_CONFIG[met][1] if met in u.METRICS_CONFIG else ord(met[0])
     )
-    Ns = {}                                         # (metric, GT, Pred) -> num_trials
-    statistics, pvalues, post_hoc_res = {}, {}, {}      # (metric, GT) -> value
-    for _i, gt_col in enumerate(gt_cols):
+    Ns = {}
+    statistics, pvalues, post_hoc_res = {}, {}, {}
+    for _i, gt_col in enumerate(gt_cols_list):
         for _j, met in enumerate(metrics):
             gt_series = data.xs(gt_col, level=u.GT_STR, axis=1).loc[met]
             if pd.isna(gt_series).all():
                 continue
-            gt_df = gt_series.unstack().drop(columns=gt_cols, errors='ignore')  # drop other GT labelers
+            gt_df = gt_series.unstack().drop(columns=list(excluded_predictors), errors='ignore')
 
-            # extract per-detector values
             detectors = u.sort_labelers(gt_df.columns.get_level_values(u.PRED_STR).unique())
             detector_values = {}
-            for det in detectors:
-                vals = gt_df[det].explode().values.astype(float)
-                n = sum(~np.isnan(vals))
-                Ns[(met, gt_col, det)] = n
-                if n > 0:
-                    detector_values[det] = vals
+            if paired_blocks:
+                aligned = gt_df[detectors].apply(pd.to_numeric, errors="coerce")
+                for det in detectors:
+                    n = int(aligned[det].notna().sum())
+                    Ns[(met, gt_col, det)] = n
+                    if n > 0:
+                        detector_values[det] = aligned[det].values.astype(float)
+            else:
+                for det in detectors:
+                    vals = gt_df[det].explode().values.astype(float)
+                    n = int(np.sum(~np.isnan(vals)))
+                    Ns[(met, gt_col, det)] = n
+                    if n > 0:
+                        detector_values[det] = vals
 
-            # calculate statistical test
             res = test(list(detector_values.values()))
             statistic, pvalue = res.statistic, res.pvalue
             statistics[(met, gt_col)] = statistic
             pvalues[(met, gt_col)] = pvalue
 
-            # calculate post-hoc test
             if post_hoc_test is not None:
                 post_result = pd.DataFrame(
                     post_hoc_test(list(detector_values.values())).values,

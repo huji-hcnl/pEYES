@@ -14,15 +14,21 @@ from peyes._DataModels.EventLabelEnum import EventLabelEnum
 from peyes import summarize_events
 
 
-def _sequence_color(colors: dict, seq_name, index: int):
+def _sequence_color(colors: dict, raw_colors: dict, seq_name, index: int):
     """
     Resolves the colour for one event sequence. Falls back to a qualitative palette rather than indexing
     the label colormap by position, which silently returned event-label colours and ran out at six.
     """
-    for key in (seq_name, str(seq_name).strip().lower(), str(seq_name).strip().upper()):
-        color = colors.get(key)
-        if color:
-            return color
+    if raw_colors:
+        for key in (seq_name, str(seq_name).strip().lower(), str(seq_name).strip().upper()):
+            if key in raw_colors:
+                val = raw_colors[key]
+                return vis_utils.to_rgb(val) if isinstance(val, str) else vis_utils.to_rgb(tuple(val))
+    if isinstance(seq_name, str):
+        for key in (seq_name, seq_name.strip().lower(), seq_name.strip().upper()):
+            color = colors.get(key)
+            if color:
+                return color
     palette = vis_utils._DISCRETE_COLORMAP
     return vis_utils.to_rgb(palette[index % len(palette)])
 
@@ -51,7 +57,9 @@ def feature_comparison(
     """
     include_outliers = kwargs.get("include_outliers", False)
     labels = kwargs.get("labels", list(range(len(event_sequences))))
-    colors = vis_utils.get_label_colormap(kwargs.get("colors", None))
+    raw_colors = kwargs.get("colors", None)
+    colors = vis_utils.get_label_colormap(raw_colors)
+    line_width = kwargs.get("line_width", 2)
     if isinstance(features, str):
         features = [features]
     fig, nrows, ncols = vis_utils.make_empty_figure(
@@ -64,7 +72,7 @@ def feature_comparison(
             if not include_outliers:
                 summary_df = summary_df[~summary_df["is_outlier"]]
             for j, feat in enumerate(features):
-                color = _sequence_color(colors, seq_name, i)
+                color = _sequence_color(colors, raw_colors, seq_name, i)
                 color = f"rgb{color}"
                 r, c = (j, 0) if ncols == 1 else divmod(j, ncols)
                 if feat.lower().strip() == peyes.constants.COUNT_STR:
@@ -80,7 +88,8 @@ def feature_comparison(
                         row=r + 1, col=c + 1, trace=go.Violin(
                             x=summary_df[feat].dropna().values,
                             name=seq_name, legendgroup=seq_name, scalegroup=feat,
-                            line_color=color, opacity=kwargs.get("opacity", 0.75), width=kwargs.get("line_width", 2),
+                            line=dict(color=color, width=line_width),
+                            opacity=kwargs.get("opacity", 0.75),
                             box_visible=kwargs.get("show_box", True), points=False,
                             orientation='h', spanmode='hard', side='positive',
                             showlegend=j == 0,
@@ -171,6 +180,11 @@ def feature_relationship(
         lambda l: EventLabelEnum(l).name.replace("_", " ").title()
     )
     trendline = kwargs.get("trendline", None)
+    if trendline is not None:
+        if kwargs.get("trendline_log_x", False) and (summary_df[x_feature].dropna() <= 0).any():
+            raise ValueError(f"Cannot fit a log-x trendline when `{x_feature}` contains non-positive values")
+        if kwargs.get("trendline_log_y", False) and (summary_df[y_feature].dropna() <= 0).any():
+            raise ValueError(f"Cannot fit a log-y trendline when `{y_feature}` contains non-positive values")
     if trendline is None:
         trendline_options = dict()
     elif trendline == "trace":
@@ -190,7 +204,6 @@ def feature_relationship(
     fig = px.scatter(
         summary_df, x=x_feature, y=y_feature,
         color=cnst.LABEL_STR, symbol="is_outlier", symbol_map={True: "x", False: "circle"},
-        # TODO: use color_discrete_map argument to set default event colors
         log_x=kwargs.get("log_x", False), marginal_x=marg_x, log_y=kwargs.get("log_y", False), marginal_y=marg_y,
         **trendline_options
     )

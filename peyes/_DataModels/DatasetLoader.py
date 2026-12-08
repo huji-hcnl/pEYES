@@ -113,7 +113,7 @@ class BaseDatasetLoader(ABC):
         """ List of articles to cite when using this dataset """
         if not cls._ARTICLES:
             raise AttributeError(f"Class {cls.__name__} must implement class attribute `_{cnst.ARTICLES_STR}`")
-        return cls._ARTICLES
+        return list(cls._ARTICLES)
 
     @classmethod
     @final
@@ -574,10 +574,10 @@ class GazeComDatasetLoader(BaseDatasetLoader):
         :param verbose: whether to display progress bars.
         :return: DataFrame with the annotated gaze data.
         """
-        if not root or not psx.isdir(root):
+        if not root or not os.path.isdir(root):
             raise NotADirectoryError(f"Invalid directory: {root}")
-        zip_file = psx.join(root, cls.__ZIPFILE_NAME)
-        if not psx.isfile(zip_file):
+        zip_file = os.path.join(root, cls.__ZIPFILE_NAME)
+        if not os.path.isfile(zip_file):
             raise FileNotFoundError(f"File not found: {zip_file}")
         with zp.ZipFile(zip_file, 'r') as zip_ref:
             df = cls.__read_zipfile(zf=zip_ref, verbose=verbose)

@@ -12,6 +12,13 @@ from peyes._utils.vector_utils import get_chunk_indices
 from peyes._DataModels.EventLabelEnum import EventLabelEnum
 
 
+def _nan_reduce(reduce, values: np.ndarray) -> float:
+    """ `reduce` (a NaN-ignoring numpy reduction) of `values`, or NaN without a RuntimeWarning if none is finite. """
+    if np.all(np.isnan(values)):
+        return np.nan
+    return float(reduce(values))
+
+
 class BaseEvent(ABC):
 
     _LABEL: EventLabelEnum
@@ -33,15 +40,18 @@ class BaseEvent(ABC):
             viewer_distance = cnfg.VIEWER_DISTANCE
         if pixel_size is None:
             pixel_size = cnfg.SCREEN_MONITOR[cnst.PIXEL_SIZE_STR]
-        _x = x if x is not None else np.full_like(t, np.nan, dtype=float)
-        _y = y if y is not None else np.full_like(t, np.nan, dtype=float)
-        _pupil = pupil if pupil is not None else np.full_like(t, np.nan, dtype=float)
+        t = np.asarray(t, dtype=float).reshape(-1)
+        if len(t) == 0:
+            raise ValueError("Event must contain at least one sample")
+        _x = np.asarray(x, dtype=float).reshape(-1) if x is not None else np.full_like(t, np.nan, dtype=float)
+        _y = np.asarray(y, dtype=float).reshape(-1) if y is not None else np.full_like(t, np.nan, dtype=float)
+        _pupil = np.asarray(pupil, dtype=float).reshape(-1) if pupil is not None else np.full_like(t, np.nan, dtype=float)
         if not len(t) == len(_x) == len(_y) == len(_pupil):
             raise ValueError("t, x, y, and pupil must have the same length")
-        if not (np.isnan(viewer_distance) or viewer_distance > 0):
-            raise ValueError("viewer_distance must be a positive number")
-        if not (np.isnan(pixel_size) or pixel_size > 0):
-            raise ValueError("pixel_size must be a positive number")
+        if not (np.isnan(viewer_distance) or (np.isfinite(viewer_distance) and viewer_distance > 0)):
+            raise ValueError("viewer_distance must be a positive finite number")
+        if not (np.isnan(pixel_size) or (np.isfinite(pixel_size) and pixel_size > 0)):
+            raise ValueError("pixel_size must be a positive finite number")
         samples = np.vstack([t, _x, _y, _pupil]).T
         samples = samples[samples[:, 0].argsort()]  # sort by time
         self._t = samples[:, 0]
@@ -92,12 +102,14 @@ class BaseEvent(ABC):
             viewer_distance: Optional[float] = None,
             pixel_size: Optional[float] = None,
     ) -> list["BaseEvent"]:
-        labels, t = np.asarray(labels), np.asarray(t)
-        x = np.asarray(x) if x is not None else None
-        y = np.asarray(y) if y is not None else None
-        pupil = np.asarray(pupil) if pupil is not None else None
+        labels, t = np.asarray(labels).reshape(-1), np.asarray(t, dtype=float).reshape(-1)
+        x = np.asarray(x, dtype=float).reshape(-1) if x is not None else None
+        y = np.asarray(y, dtype=float).reshape(-1) if y is not None else None
+        pupil = np.asarray(pupil, dtype=float).reshape(-1) if pupil is not None else None
         if len(labels) != len(t):
             raise ValueError("Length of `labels` and `t` must be the same")
+        if len(labels) == 0:
+            return []
         same_label_chunk_idxs = get_chunk_indices(labels)
         events = []
         for idx_group in same_label_chunk_idxs:
@@ -122,43 +134,49 @@ class BaseEvent(ABC):
     def velocities(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the velocity (distance per second) of each sample within the event.
+        Pixel velocities are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of velocities (units are one of px/s, deg/s, rad/s)
         """
         px_velocities = calculate_velocities(self._x, self._y, self._t)
-        unit = unit.lower()
-        if unit in {"px", "pixel", "pixels", "px/sec"}:
+        unit = unit.lower().strip()
+        if unit in {"px", "pixel", "pixels", "px/s", "px/sec"}:
             return px_velocities
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
-        if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size)
-        if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_velocities, self._viewer_distance, self._pixel_size, use_radians=True)
+        deg_velocities = px_velocities * self._deg_per_pixel()
+        if unit in {"deg", "degree", "degrees", "deg/s", "deg/sec"}:
+            return deg_velocities
+        if unit in {"rad", "radian", "radians", "rad/s", "rad/sec"}:
+            return np.deg2rad(deg_velocities)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
+
+    def _deg_per_pixel(self) -> float:
+        """ Linear visual angle (degrees) subtended by a single pixel """
+        return pixels_to_visual_angle(1, self._viewer_distance, self._pixel_size, False)
 
     @final
     def accelerations(self, unit: str = 'px') -> np.ndarray:
         """
         Calculates the acceleration (change in velocity per second) of each sample within the event.
+        Pixel accelerations are converted to visual angle by multiplying with the linear per-pixel angle constant.
         :param unit: determines the nominator units
         :return: np.ndarray of accelerations (units are one of px/s^2, deg/s^2, rad/s^2)
         """
         px_accelerations = calculate_accelerations(self._x, self._y, self._t)
-        unit = unit.lower()
-        if unit in {"px", "pixel", "pixels", "px/sec"}:
+        unit = unit.lower().strip()
+        if unit in {"px", "pixel", "pixels", "px/s", "px/sec", "px/s^2", "px/sec^2"}:
             return px_accelerations
-        px_to_visual_angle_vec = np.vectorize(pixels_to_visual_angle)
-        if unit in {"deg", "degree", "degrees", "deg/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size)
-        if unit in {"rad", "radian", "radians", "rad/sec"}:
-            return px_to_visual_angle_vec(px_accelerations, self._viewer_distance, self._pixel_size, use_radians=True)
+        deg_accelerations = px_accelerations * self._deg_per_pixel()
+        if unit in {"deg", "degree", "degrees", "deg/s", "deg/sec", "deg/s^2", "deg/sec^2"}:
+            return deg_accelerations
+        if unit in {"rad", "radian", "radians", "rad/s", "rad/sec", "rad/s^2", "rad/sec^2"}:
+            return np.deg2rad(deg_accelerations)
         raise ValueError(f"unit must be one of `px`, `deg`, or `rad`, not `{unit}`")
 
     @final
     @property
     def peak_acceleration(self) -> float:
         """  Returns the maximum (absolute) acceleration during the event (visual degree / second^2)  """
-        return float(np.nanmax(self.accelerations(unit='deg')))
+        return _nan_reduce(np.nanmax, self.accelerations(unit='deg'))
 
     def get_outlier_reasons(self) -> List[str]:
         reasons = []
@@ -177,7 +195,6 @@ class BaseEvent(ABC):
         reasons.extend(self._out_of_range_reasons(
             self.peak_acceleration, cnst.MIN_ACCELERATION_STR, cnst.MAX_ACCELERATION_STR
         ))
-        # TODO: check dispersion
         return reasons
 
     def _out_of_range_reasons(self, value: float, min_key: str, max_key: str) -> List[str]:
@@ -254,9 +271,17 @@ class BaseEvent(ABC):
 
     @final
     def time_overlap(self, other: "BaseEvent", normalize: bool = True) -> float:
-        """  Calculates the time overlap between this event and another event, in milliseconds.  """
+        """
+        Calculates the time overlap between this event and another event.
+        With `normalize=True` (default) it is the overlap as a fraction of THIS event's duration (unitless, 0 to 1),
+        so it is not symmetric; with `normalize=False` it is the overlap in milliseconds.
+        """
+        if self.duration == 0 and other.duration == 0:
+            if normalize:
+                return 1.0 if self.start_time == other.start_time else 0.0
+            return 0.0
         if self.duration == 0 or other.duration == 0:
-            return 0
+            return 0.0
         start_time = max(self.start_time, other.start_time)
         end_time = min(self.end_time, other.end_time)
         total_overlap = max([0, end_time - start_time])
@@ -270,6 +295,8 @@ class BaseEvent(ABC):
         Calculates the intersection-over-union (IoU) between times of this event and another event (unitless).
         See Startsev & Zemblys (2023) for more information.
         """
+        if self.duration == 0 and other.duration == 0:
+            return 1.0 if self.start_time == other.start_time else 0.0
         min_start, max_start = min(self.start_time, other.start_time), max(self.start_time, other.start_time)
         min_end, max_end = min(self.end_time, other.end_time), max(self.end_time, other.end_time)
         min_duration = max([0, min_end - max_start])
@@ -435,12 +462,16 @@ class BaseEvent(ABC):
     @property
     def x_dispersion(self) -> float:
         """  Returns the horizontal dispersion of the event (visual degree units)  """
+        if np.isnan(self._x).all():
+            return np.nan
         return pixels_to_visual_angle(np.nanmax(self._x) - np.nanmin(self._x), self._viewer_distance, self._pixel_size)
 
     @final
     @property
     def y_dispersion(self) -> float:
         """  Returns the vertical dispersion of the event (visual degree units)  """
+        if np.isnan(self._y).all():
+            return np.nan
         return pixels_to_visual_angle(np.nanmax(self._y) - np.nanmin(self._y), self._viewer_distance, self._pixel_size)
 
     @final
@@ -461,29 +492,36 @@ class BaseEvent(ABC):
     @property
     def peak_velocity(self) -> float:
         """  Returns the maximum velocity during the event (visual degree / second)  """
-        return float(np.nanmax(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmax, self.velocities(unit='deg'))
 
     @final
     @property
     def median_velocity(self) -> float:
         """  Returns the median velocity during the event (visual degree / second)  """
-        return float(np.nanmedian(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmedian, self.velocities(unit='deg'))
 
     @final
     @property
     def min_velocity(self) -> float:
         """  Returns the minimum velocity during the event (visual degree / second)  """
-        return float(np.nanmin(self.velocities(unit='deg')))
+        return _nan_reduce(np.nanmin, self.velocities(unit='deg'))
 
-    def __hash__(self):
+    @staticmethod
+    def _canonical_bytes(arr: np.ndarray) -> bytes:
+        canon = np.where(arr == 0, 0.0, np.where(np.isnan(arr), np.nan, arr))
+        return canon.astype(np.float64, copy=False).tobytes()
+
+    def __hash__(self) -> int:
+        vd = None if np.isnan(self._viewer_distance) else float(self._viewer_distance)
+        ps = None if np.isnan(self._pixel_size) else float(self._pixel_size)
         return hash((
             self.label,
-            self._t.tobytes(),
-            self._x.tobytes(),
-            self._y.tobytes(),
-            self._pupil.tobytes(),
-            self._viewer_distance,
-            self._pixel_size
+            self._canonical_bytes(self._t),
+            self._canonical_bytes(self._x),
+            self._canonical_bytes(self._y),
+            self._canonical_bytes(self._pupil),
+            vd,
+            ps,
         ))
 
     def __eq__(self, other):

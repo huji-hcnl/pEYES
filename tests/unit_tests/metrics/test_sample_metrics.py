@@ -25,6 +25,14 @@ class TestCalculate(unittest.TestCase):
         self.assertIsInstance(result, float)
         self.assertEqual(0.75, result)
 
+    def test_dprime_alias_none_kwargs_and_normalized_transition_absent_rows(self):
+        res = peyes.sample_metrics.calculate(
+            self.GT, self.PRED, "d'", "recall", pos_labels="saccade", average=None, correction=None
+        )
+        self.assertIn("d'", res)
+        tm = peyes.sample_metrics.transition_matrix(self.GT, normalize_rows=True)
+        self.assertTrue(tm.loc[peyes.parse_label("blink")].isna().all())
+
 
 if __name__ == "__main__":
     unittest.main()
