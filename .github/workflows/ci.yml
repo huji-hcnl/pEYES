@@ -108,6 +108,7 @@ jobs:
           path: coverage.xml
           if-no-files-found: ignore
       - name: Kaleido smoke test (write_image, guards against #15 regressing)
+        shell: bash
         run: >
           python -c "import subprocess, sys;
           code = 'import kaleido, plotly.graph_objects as go; kaleido.get_chrome_sync(); go.Figure(data=[go.Scatter(y=[1, 3, 2])]).write_image(\"kaleido_smoke_test.png\"); print(\"kaleido write_image() OK\")';
