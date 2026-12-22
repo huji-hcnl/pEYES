@@ -172,6 +172,15 @@ def chip(text: str, kind: str = "") -> str:
     return f'<span class="chip {kind}">{esc(text)}</span>'
 
 
+AUDIT_CODE_URL = "https://github.com/huji-hcnl/pEYES/tree/main/analysis/v1_audit"
+BUILDERS_URL = "https://github.com/huji-hcnl/pEYES/blob/main/analysis/v1_audit/builders"
+
+
+def code_link(file: str, label: Optional[str] = None) -> str:
+    """ A link to one of the audit builders on GitHub, shown as code. """
+    return f'<a href="{BUILDERS_URL}/{file}"><code>{esc(label or file)}</code></a>'
+
+
 def table(headers: Sequence[str], rows: Sequence[str], classes: str = "", group_row: Optional[str] = None) -> str:
     thead = (group_row or "") + "<tr>" + "".join(headers) + "</tr>"
     return (f'<div class="tablewrap"><table class="{classes}"><thead>{thead}</thead><tbody>'

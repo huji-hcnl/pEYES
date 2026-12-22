@@ -26,7 +26,7 @@ from PIL import Image
 from analysis.v1_audit.builders import comparison_items as ci
 from analysis.v1_audit.builders import comparison_published_crops as crops
 from analysis.v1_audit.builders.lund2013_helpers import PROCESSED_DATA_DIR
-from analysis.v1_audit.builders.report_style import CSS, FONTS_LINK, chip, esc, table, th
+from analysis.v1_audit.builders.report_style import AUDIT_CODE_URL, CSS, FONTS_LINK, chip, code_link, esc, table, th
 
 _AUDIT_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _REPORTS_DIR = os.path.abspath(os.path.join(_AUDIT_DIR, "..", "..", "docs", "audit"))  # docs/audit/: published on GitHub Pages
@@ -272,10 +272,11 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
     method = f"""
 <section id="method"><h2>How this was made</h2>
 <dl class="defs">
-<dt>Published figures and tables</dt><dd>Cropped from rendered pages of the published PDF and shown as the left pane of each item.</dd>
-<dt>Figures</dt><dd>Plotting cells of <code>analysis/_article_results/lund2013/detector_analysis/fig1</code> to <code>fig6</code> executed unchanged against each arm's cached data and rendered via headless Chrome.</dd>
+<dt>Code</dt><dd>All of this report's code is public, in <a href="{AUDIT_CODE_URL}"><code>analysis/v1_audit/</code></a>.</dd>
+<dt>Published figures and tables</dt><dd>Cropped from rendered pages of the published PDF ({code_link('comparison_render_pdf.ps1')}, {code_link('comparison_published_crops.py')}) and shown as the left pane of each item.</dd>
+<dt>Figures</dt><dd>Plotting cells of <code>analysis/_article_results/lund2013/detector_analysis/fig1</code> to <code>fig6</code> executed unchanged ({code_link('comparison_figures.py')}) against each arm's cached data and rendered via headless Chrome.</dd>
 <dt>Tables</dt><dd>Tables 2 to 4 use the values computed for {audit_link} (from the same code as <code>label_distribution</code>, <code>event-features</code> and <code>fig3</code>), laid out as published. Table 1 is read from the detector classes (threshold type) and from the events each detector produced on the 20 image recordings.</dd>
-<dt>Marks</dt><dd>Set by each item's largest percent change between the published value and v1.0. Tables 1 to 4 print their values, and Fig. 6's published medians are read directly off its plotted dots. Because Fig. 1 to 5 do not print underlying numbers, their baseline is the article's released code (the "published" arm of {audit_link}). Statistical tests behind Fig. 2 to 6 are checked for significance flips, direction changes, and Cohen effect-size band shifts.</dd>
+<dt>Marks</dt><dd>Set by each item's largest percent change between the published value and v1.0. Tables 1 to 4 print their values, and Fig. 6's published medians are read directly off its plotted dots ({code_link('comparison_published_crops.py', 'read_fig6_medians')}). Because Fig. 1 to 5 do not print underlying numbers, their baseline is the article's released code (the "published" arm of {audit_link}). Statistical tests behind Fig. 2 to 6 are checked for significance flips, direction changes, and Cohen effect-size band shifts.</dd>
 <dt>Environment</dt><dd>Pipelines ran under the floor-pinned dependencies (numpy 1.26.4, pandas 2.2.3, scipy 1.12.0), because NH raises on trial-edge NaNs under recent scipy on 3 of the 20 recordings (<a href="https://github.com/huji-hcnl/pEYES/issues/35">#35</a>); figures and HTML were rendered with plotly and headless Chrome via kaleido. Code state: <code>{esc(commit)}</code>.</dd>
 <dt>Not reproduced here</dt><dd>The appendices, the HFC dataset, the MN versions of the figures, and the pairwise post-hoc tables, all of which are covered in {audit_link}.</dd>
 </dl>

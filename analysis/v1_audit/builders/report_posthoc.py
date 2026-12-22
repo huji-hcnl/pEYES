@@ -16,7 +16,7 @@ from analysis.v1_audit.builders import article_claims as ac
 from analysis.v1_audit.builders import posthoc as ph
 from analysis.v1_audit.builders.published_posthoc import PRINTED_POSTHOC
 from analysis.v1_audit.builders.report_style import (
-    ARM_LEGEND, DATASET_LABEL, chip, det_name, esc, fnum, fp, pair, table, th,
+    ARM_LEGEND, DATASET_LABEL, chip, code_link, det_name, esc, fnum, fp, pair, table, th,
 )
 
 DATASETS = ("lund2013", "hfc")
@@ -416,7 +416,7 @@ A statement holds when every pair comparison it requires does (significant with 
 On {esc(c["extreme"]["measure"])} ({DATASET_LABEL[c["extreme"]["dataset"]]}, GT {esc(c["extreme"]["gt"])}), {esc(det_name(ahead))} scores higher than {esc(det_name(behind))} in {wins} of {n_rec} recordings:
 p = {fp(c["extreme"]["p_article"])} in the printed table, p = {fp(c["extreme"]["p_block"])} with the correct test.</p>
 <p class="note"><b>The fix</b> is a swap of the post-hoc call to <code>posthoc_nemenyi_friedman</code> on listwise-complete recordings, matching <code>friedmanchisquare(..., nan_policy="omit")</code>
-(now fixed in <code>analysis/statistics/_helpers.py</code> in v1.0; the article's original <code>posthoc_nemenyi</code> call is in the same file at tag <code>v0.2.2</code>). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
+(now fixed in <code>analysis/statistics/_helpers.py</code> in v1.0; the article's original <code>posthoc_nemenyi</code> call is in the same file at tag <code>v0.2.2</code>, and this audit keeps both in {code_link('posthoc_corrected.py')}). Every pairwise post-hoc p-value in this report comes from scikit-posthocs:
 the article's procedure is its original <code>posthoc_nemenyi</code> call, and the correct one is <code>posthoc_nemenyi_friedman</code> run through the statistics functions, which return
 the same Friedman statistics and p-values and differ only in the post-hoc matrices ({verified_text}).</p>
 <p class="note"><b>Robustness.</b> Many recordings contain exact ties between detectors ({c["recordings_with_ties"]} of {c["recordings"]} recording-level score sets in the published code, for example I-VT and I-VVT when there is
