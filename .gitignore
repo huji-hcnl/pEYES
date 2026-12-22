@@ -3,6 +3,11 @@ output/
 analysis/output/
 docs/User Guide/data/
 docs/CODE_REVIEW.md
+# Private inputs of the audit builders (analysis/v1_audit/): bundles derived from the Lund2013/HFC recordings, the
+# article PDF and its supplement. docs/v1_audit/ is their former location.
+analysis/v1_audit/data/
+analysis/v1_audit/*.pdf
+analysis/v1_audit/*.docx
 docs/v1_audit/
 
 # Agent worktrees & local overrides

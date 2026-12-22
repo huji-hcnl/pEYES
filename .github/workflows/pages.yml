@@ -1,0 +1,37 @@
+name: Publish audit reports
+
+# Publishes docs/audit/ (the v1.0 vs. article audit reports) to GitHub Pages, and nothing else from the repository.
+# Requires Settings > Pages > Source: "GitHub Actions" on huji-hcnl/pEYES; forks skip the job.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/audit/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'huji-hcnl/pEYES'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/audit
+      - id: deployment
+        uses: actions/deploy-pages@v4

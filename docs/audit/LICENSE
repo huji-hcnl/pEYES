@@ -1,0 +1,16 @@
+License of the contents of docs/audit/
+
+The reports in this directory compare the results of the article below with pEYES v1.0. They are licensed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0), like the analysis/ scripts that produced them.
+
+  Summary:     https://creativecommons.org/licenses/by/4.0/
+  Legal code:  https://creativecommons.org/licenses/by/4.0/legalcode
+
+The reports reproduce figures and tables cropped from the article, which is itself open access under CC BY 4.0. They
+are shown unaltered next to versions regenerated with pEYES v1.0, and the reports describe every change.
+
+Attribution: Nir, J., & Deouell, L. Y. (2026). Systematic classification differences across eye movement detection
+algorithms. Behavior Research Methods, 58, 109. https://doi.org/10.3758/s13428-026-02983-5
+
+The pEYES package code (peyes/, tests/, and the rest of docs/) is not covered by this notice: it is licensed under the
+MIT License (see ../../LICENSE).
