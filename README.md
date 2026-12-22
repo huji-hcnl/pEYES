@@ -2,25 +2,17 @@
 # pEYES
 ## A Python Package for Eye-Tracking Researchers
 
-pEYES is a Python package for quantitative evaluation of eye-movement (EM) detection algorithms that classify raw gaze
-samples into events such as fixations and saccades. It implements seven widely used algorithms and benchmarks them
-against human-annotated ground-truth datasets across more than 20 sample-, event-, match-, and boundary-level metrics.
+pEYES is a Python package for quantitative evaluation of eye-movement (EM) detection algorithms that classify raw gaze samples into events such as fixations and saccades. It implements seven widely used algorithms and benchmarks them against human-annotated ground-truth datasets across more than 20 sample-, event-, match-, and boundary-level metrics.
 
-Using pEYES, [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) compared seven detection algorithms
-against two human-annotated datasets and found that no single algorithm is universally optimal: performance varied by
-dataset, metric, and event type, though adaptive-threshold algorithms (e.g., Engbert's) were consistently among the top
-performers. See the publication for the full methodology and comparison.
+Using pEYES, [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) compared seven detection algorithms against two human-annotated datasets and found that no single algorithm is universally optimal: performance varied by
+dataset, metric, and event type. However, adaptive-threshold algorithms - where detection thresholds are calculated from raw data - generally outperformed global-threshold algorithms that use an _a priori_ defined threshold.<br>
+See the publication for the full methodology and comparison.
 
 ## Overview
-- **Datasets (`peyes.datasets`)**: Download, cache, and parse four public, human-annotated eye-tracking datasets
-  (`lund2013`, `irf`, `hfc`, `gazecom`) into a uniform `pandas.DataFrame` schema, or standardize custom recordings with
-  `peyes.parse_data`.
-- **Event Detection (`peyes.create_detector`)**: Configure and run seven velocity- and dispersion-based detection
-  algorithms (`ivt`, `ivvt`, `idt`, `idvt`, `engbert`, `nh`, `remodnav`) on built-in or custom gaze data.
-- **Evaluation & Matching (`sample_metrics`, `event_metrics`, `match_metrics`, `channel_metrics`)**: Quantify agreement
-  against human annotations or between detectors at the sample, event, matched-pair, and onset/offset boundary levels.
-- **Visualization (`peyes.visualize`)**: Generate Plotly figures (gaze trajectories, heatmaps, time series, event
-  summaries, main-sequence plots, scarfplots) and export annotated gaze videos.
+- **Datasets (`peyes.datasets`)**: Download, cache, and parse four public, human-annotated eye-tracking datasets (`lund2013`, `irf`, `hfc`, `gazecom`) into a uniform `pandas.DataFrame` schema, or standardize custom recordings with `peyes.parse_data`.
+- **Event Detection (`peyes.create_detector`)**: Configure and run seven velocity- and dispersion-based detection algorithms (`ivt`, `ivvt`, `idt`, `idvt`, `engbert`, `nh`, `remodnav`) on built-in or custom gaze data.
+- **Evaluation & Matching (`sample_metrics`, `event_metrics`, `match_metrics`, `channel_metrics`)**: Quantify agreement against human annotations or between detectors at the sample, event, matched-pair, and onset/offset boundary levels.
+- **Visualization (`peyes.visualize`)**: Generate Plotly figures (gaze trajectories, heatmaps, time series, event summaries, main-sequence plots, scarfplots) and export annotated gaze videos.
 
 ## Installation Instructions
 Tested with Python `3.12` and `3.14` (`requires-python >= 3.12`).
@@ -74,14 +66,10 @@ If you use this package in your research, please cite [Nir & Deouell (2026)](htt
 }
 ```
 
-Please also cite the original authors of any built-in dataset or detection algorithm you use. Dataset licenses and
-citations are available via `peyes.datasets.get_metadata("<dataset>")`, and detector citations and parameter docs via
-`print(peyes.create_detector(...).documentation())`.
+Please also cite the original authors of any built-in dataset or detection algorithm you use. Dataset licenses and citations are available via `peyes.datasets.get_metadata("<dataset>")`, and detector citations and parameter docs via `print(peyes.create_detector(...).documentation())`.
 
 ## Acknowledgements
-We are grateful for the support of the [Center for Interdisciplinary Data Science Research (CIDR)](https://cidr.huji.ac.il/) at the
-[Hebrew University of Jerusalem](https://new.huji.ac.il/). In particular, we thank Haimasree Bhattacharya from CIDR for
-her assistance in publishing this package.
+We are grateful for the support of the [Center for Interdisciplinary Data Science Research (CIDR)](https://cidr.huji.ac.il/) at the [Hebrew University of Jerusalem](https://new.huji.ac.il/). In particular, we thank Haimasree Bhattacharya from CIDR for her assistance in publishing this package.
 
 ## Versioning
 [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. Releases 0.2.0 to 0.2.2
