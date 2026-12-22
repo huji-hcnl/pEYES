@@ -55,6 +55,8 @@ classifiers = [
 # pin scipy<1.18 to avoid NH/REMoDNaV savgol_filter edge-NaN errors (see huji-hcnl/pEYES#35).
 analysis = [
     "scikit_posthocs>=0.9,<1",
+    # read_fig6_medians in analysis/v1_audit/builders/comparison_published_crops.py reads the published figure crops.
+    "pillow>=10.1,<14",
 ]
 dev = [
     "ruff==0.16.5",
