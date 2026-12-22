@@ -14,6 +14,25 @@ See the publication for the full methodology and comparison.
 - **Evaluation & Matching (`sample_metrics`, `event_metrics`, `match_metrics`, `channel_metrics`)**: Quantify agreement against human annotations or between detectors at the sample, event, matched-pair, and onset/offset boundary levels.
 - **Visualization (`peyes.visualize`)**: Generate Plotly figures (gaze trajectories, heatmaps, time series, event summaries, main-sequence plots, scarfplots) and export annotated gaze videos.
 
+## Versioning
+An overview of how pEYES versions relate to the published article. See [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md) for the full list of changes in each version.
+
+### _v0.1_
+The version used in [Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5).
+
+### _v0.2_
+Adds Python 3.14 support, improves performance, and fixes bugs that do not affect the article.<br>
+**It reproduces v0.1.0's detection, matching and metric values bit-for-bit on the article's datasets and pipeline.**<br>
+To reproduce the article, install `peyes<1`.
+
+### _v1.0_
+This version **departs from the published article**. It fixes implementation bugs that change reported values, for example I-DT and I-DVT merging consecutive fixations across saccades, a saturating pixel-to-degree conversion of velocities, and Engbert's velocity estimator. It also switches the article's Friedman post-hoc test to the block-aware Nemenyi test that the article describes (using [Nemenyi-Friedman](https://scikit-posthocs.readthedocs.io/en/latest/generated/scikit_posthocs.posthoc_nemenyi_friedman.html) instead of regular [Nemenyi](https://scikit-posthocs.readthedocs.io/en/latest/generated/scikit_posthocs.posthoc_nemenyi.html)).
+
+Re-running the article's full analysis with v1.0 **changes none of its headline conclusions**:
+- All 54 omnibus tests keep their significance and direction, and 52 keep their effect-size band.
+- The top-ranked detector changes in 11 of 36 Friedman tests (NH ahead of Engbert in 10 of 14 on HFC), but none of these changes is significant in a seven-detector Nemenyi post-hoc test (all $p >= 0.98$).
+- I-DT and I-DVT score higher after the fixes, but they remain among the weakest detectors on most tasks.
+
 ## Installation Instructions
 Tested with Python `3.12` and `3.14` (`requires-python >= 3.12`).
 
@@ -70,19 +89,3 @@ Please also cite the original authors of any built-in dataset or detection algor
 
 ## Acknowledgements
 We are grateful for the support of the [Center for Interdisciplinary Data Science Research (CIDR)](https://cidr.huji.ac.il/) at the [Hebrew University of Jerusalem](https://new.huji.ac.il/). In particular, we thank Haimasree Bhattacharya from CIDR for her assistance in publishing this package.
-
-## Versioning
-[Nir & Deouell (2026)](https://doi.org/10.3758/s13428-026-02983-5) is based on pEYES v0.1.0. Releases 0.2.0 to 0.2.2
-fix non-article-facing bugs, improve performance, and add Python 3.14 support while **reproducing v0.1.0's detection,
-matching, and metric values bit-for-bit on the article's datasets and pipeline** (a few printed numbers in the paper
-come from earlier notebook runs or transcription typos; see [CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md)).
-
-Version 1.0.0 deliberately **departs** from the article: it resolves the deferred algorithmic and metric issues whose
-correction alters reported numbers (angular velocities, velocity-threshold conversions, event matching and boundary
-alignment, and the Engbert, NH, REMoDNaV, I-DVT, and I-DT detectors). Re-running the article's full analysis under
-v1.0.0 changes none of its headline conclusions: no omnibus test changes significance or direction, and 52 of 54 keep
-their effect-size band. Although the top-ranked detector shifts in 11 of 36 Friedman tests (including NH ahead of
-Engbert in 10 of 14 on HFC), none of those rank changes is significant in any seven-detector Nemenyi post-hoc test
-(`p >= 0.98`). Because underlying numerical values differ, see
-[CHANGELOG.md](https://github.com/huji-hcnl/pEYES/blob/main/CHANGELOG.md) for the complete list of changes and their
-measured impact on the published results.
