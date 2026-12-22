@@ -19,7 +19,6 @@ import io
 import json
 import os
 import pickle
-import subprocess
 from typing import Dict, List
 
 from PIL import Image
@@ -292,15 +291,9 @@ def page(items: List[ci.Item], bundle: dict, published_dir: str, figures_dir: st
             f'</div><script>{ZOOM_JS}</script>')
 
 
-def git_commit() -> str:
-    try:
-        head = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
-        main_tip = subprocess.check_output(["git", "rev-parse", "--short", "main"], text=True, stderr=subprocess.DEVNULL).strip()
-        if head == main_tip:
-            return subprocess.check_output(["git", "rev-parse", "--short", "dev"], text=True, stderr=subprocess.DEVNULL).strip()
-        return head
-    except Exception:  # noqa: BLE001 - metadata only
-        return "unknown"
+# Code state at which the v1.0 pipeline, the report bundles and the figures this page reads were computed. A rebuild only
+# re-renders those inputs, so the page names this commit, not the one it happens to be built from.
+PIPELINE_COMMIT = "8603125"
 
 
 def main(argv=None) -> None:
@@ -316,7 +309,7 @@ def main(argv=None) -> None:
     with open(os.path.join(args.figures, "numbers.json"), encoding="utf-8") as f:
         numbers = json.load(f)
     items = ci.build_items(bundle, numbers, crops.read_fig6_medians(os.path.join(args.published, "fig6.png")))
-    html_text = page(items, bundle, args.published, args.figures, git_commit(), args.audit_url).encode("ascii", "xmlcharrefreplace").decode("ascii")
+    html_text = page(items, bundle, args.published, args.figures, PIPELINE_COMMIT, args.audit_url).encode("ascii", "xmlcharrefreplace").decode("ascii")
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html_text)
     print(f"wrote {args.out} ({len(html_text) / 1024 / 1024:.1f} MB)")

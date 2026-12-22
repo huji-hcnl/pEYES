@@ -13,7 +13,6 @@ import datetime
 import math
 import os
 import pickle
-import subprocess
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional
 
@@ -947,7 +946,7 @@ tables, {outcomes["both"]} hold either way, {outcomes["only_correct"]} only with
 <li><b>Not reproduced:</b> Appendix M (the modified-REMoDNaV error analysis) and the 500 Hz-only robustness repetitions in the notebooks.</li>
 <li><b>Equivalence needs a margin, and the margin is a choice.</b> &plusmn;{rp.REFERENCE} SD is used as a reference convention to count equivalent pairs; the smallest margin each pair supports is reported so any other can be applied. With 10 recordings on HFC and 14 to 20 on Lund2013, pairwise tests have little power, and "not significant" is weak evidence of no difference.</li>
 <li><b>v1.0 is the pEYES v1.0 package.</b> Its detectors and events are plain <code>peyes.create_detector</code> and <code>create_events</code>, with no analysis-side substitutes; the published arm is the article's code, run once and stored. What is compared is the article's code against the package a user installs.</li>
-<li>The published arm was run once and its outputs stored. Both the v1.0 pipeline and this report were built at commit <code>{esc(commit)}</code>. Pipelines ran under numpy 1.26.4, pandas 2.2.3, scipy 1.12.0 (the repository's floor pins); statistics and reports were built with scipy 1.18.1 and scikit-posthocs 0.16.1.</li>
+<li>The published arm was run once and its outputs stored. The v1.0 pipeline and the report bundles this page reads were computed at commit <code>{esc(commit)}</code>. Pipelines ran under numpy 1.26.4, pandas 2.2.3, scipy 1.12.0 (the repository's floor pins); statistics and reports were built with scipy 1.18.1 and scikit-posthocs 0.16.1.</li>
 </ul>
 </section>"""
 
@@ -1038,15 +1037,9 @@ def build(bundles: Dict[str, dict], commit: str, diff_url: str = DIFF_URL) -> st
             f'{lund_sections}{hfc_sections}{section_reproduction(bundles)}{method}</main></div>')
 
 
-def git_commit() -> str:
-    try:
-        head = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
-        main_tip = subprocess.check_output(["git", "rev-parse", "--short", "main"], text=True, stderr=subprocess.DEVNULL).strip()
-        if head == main_tip:
-            return subprocess.check_output(["git", "rev-parse", "--short", "dev"], text=True, stderr=subprocess.DEVNULL).strip()
-        return head
-    except Exception:  # noqa: BLE001 - metadata only
-        return "unknown"
+# Code state at which the v1.0 pipeline, the report bundles and the figures this page reads were computed. A rebuild only
+# re-renders those inputs, so the page names this commit, not the one it happens to be built from.
+PIPELINE_COMMIT = "8603125"
 
 
 def main(argv=None) -> None:
@@ -1056,7 +1049,7 @@ def main(argv=None) -> None:
     parser.add_argument("--diff-url", default=DIFF_URL)
     args = parser.parse_args(argv)
     out_path = args.out_pos or args.out
-    page = build(load_bundles(), git_commit(), args.diff_url).encode("ascii", "xmlcharrefreplace").decode("ascii")
+    page = build(load_bundles(), PIPELINE_COMMIT, args.diff_url).encode("ascii", "xmlcharrefreplace").decode("ascii")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"wrote {out_path} ({len(page) / 1024:.0f} KB)")
