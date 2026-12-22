@@ -20,14 +20,17 @@ truth; see [README.md](README.md) and [Nir & Deouell (2026)](https://doi.org/10.
   Friedman post-hoc tables) are documented in `CHANGELOG.md` and `docs/CODE_REVIEW.md` (`A-17`-`A-20`).
 - **Published audit reports (tracked):** `docs/audit/` holds `main_text_diff.html` and `full_statistical_audit.html`
   (CC BY 4.0, see `docs/audit/LICENSE`) plus an `index.html` landing page; `.github/workflows/pages.yml` publishes this
-  folder, and only this folder, to GitHub Pages. The builders below write their output here; never keep other copies.
-- **Local audit artifacts (main checkout only, git-ignored):** `docs/CODE_REVIEW.md` and `docs/v1_audit/`, containing
-  `article.pdf`, `supplementary.docx`, `builders/` (`build_main_text_diff.py`, `build_full_statistical_audit.py`),
-  `published_crops/`, `v1_figures/`, and `data/` (`v1_release/{lund2013,hfc}/report_bundle.pkl`, `frozen_p0/` for the
-  `5905a8c` published arm, and `parity/v1_0_baseline_{lund2013,hfc}.pkl` plus
-  `parity_v1_0_vs_v0_1_{lund2013,hfc}.json`).
+  folder, and only this folder, to GitHub Pages. Their builders write their output here; never keep other copies.
+- **Audit builders (tracked, CC BY 4.0):** `analysis/v1_audit/` holds `builders/` (package
+  `analysis.v1_audit.builders`; `build_main_text_diff.py`, `build_full_statistical_audit.py`, see its `README.md`),
+  `published_crops/` and `v1_figures/`. The builders stamp `PIPELINE_COMMIT` (`8603125`), the code state their inputs
+  were computed at, not the commit they are built from.
+- **Local audit artifacts (main checkout only, git-ignored):** `docs/CODE_REVIEW.md`, and in `analysis/v1_audit/` the
+  builders' private inputs: `article.pdf`, `supplementary.docx`, and `data/` (`v1_release/{lund2013,hfc}/report_bundle.pkl`,
+  `frozen_p0/` for the `5905a8c` published arm and the provenance re-runs, and `parity/v1_0_baseline_{lund2013,hfc}.pkl`
+  plus `parity_v1_0_vs_v0_1_{lund2013,hfc}.json`).
 - **Value-change guard:** Any change to `peyes/` or `analysis/` that could affect computed values must be verified
-  against `docs/v1_audit/data/` (`v1_release` bundles and `v1_0_baseline_{lund2013,hfc}.pkl` parity baselines), not just
+  against `analysis/v1_audit/data/` (`v1_release` bundles and `v1_0_baseline_{lund2013,hfc}.pkl` parity baselines), not just
   the `404`-test suite (`396` synthetic unit tests in `tests/unit_tests/` plus `8` in `tests/regression_tests/`, whose
   `synthetic_slice.pkl` covers only a 3-trial synthetic dependency-drift slice). Unmigrated Phase E parity scripts
   (`port_parity/{dump,compare,compare_cache}.py`) remain in git history at `d18c2ae:analysis/_phase_e/`.
@@ -104,12 +107,11 @@ or matches.
   directly and is exposed on `peyes` under both `peyes.channel_metrics` and `peyes.alignment_metrics`.)
 - `peyes/visualize/`: Plotly-based figure builders (gaze trajectories/heatmaps, event/feature summaries,
   scarfplots, video export), exposed as both `peyes.visualize` and `peyes.visualization`.
-- `analysis/`, `tests/regression_tests/`, `docs/User Guide/`, `docs/audit/`, and git-ignored `docs/v1_audit/` are
-  excluded from both the wheel and the pure-MIT `sdist` (which ships `peyes/` and the `396` unit tests in
-  `tests/unit_tests/`): `analysis/` holds the CC BY 4.0 scripts and notebooks behind the article (`_article_results`, by
-  dataset/experiment), `tests/regression_tests/` exercises `analysis.process` on `synthetic_slice.pkl`,
-  `docs/User Guide/` holds end-user tutorial notebooks, `docs/audit/` holds the published v1.0 vs. article HTML
-  reports, and `docs/v1_audit/` (in the main checkout) holds their builders and data.
+- `analysis/`, `tests/regression_tests/`, `docs/User Guide/`, and `docs/audit/` are excluded from both the wheel and
+  the pure-MIT `sdist` (which ships `peyes/` and the `396` unit tests in `tests/unit_tests/`): `analysis/` holds the
+  CC BY 4.0 scripts and notebooks behind the article (`_article_results`, by dataset/experiment) and the audit builders
+  (`v1_audit/`), `tests/regression_tests/` exercises `analysis.process` on `synthetic_slice.pkl`, `docs/User Guide/`
+  holds end-user tutorial notebooks, and `docs/audit/` holds the published v1.0 vs. article HTML reports.
 
 ## Git workflow
 
